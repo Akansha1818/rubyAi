@@ -1,0 +1,38 @@
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+*.exe
+__pycache__/
+*.pyc
+.vercel/
+
+# Halo local state — never commit
+knowledge_base.json
+cookies.txt
+halo_run.log
+*.log
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Temp / build artifacts
+*.spec
+halo_video_*/
+halo_audio_*/
+.pytest_cache/
+
+# Python venv
+venv/
+.venv/
+env/
+ENV/
