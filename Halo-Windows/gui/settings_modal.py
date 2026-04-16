@@ -1,0 +1,323 @@
+"""Wispr Flow-style Settings modal — category sidebar + content pane.
+
+Layout:
+  ┌────────────────────────┬──────────────────────────────────────┐
+  │  SETTINGS              │  Account                             │
+  │  ▸ General             │                                      │
+  │  ▸ Voice               │  Email     user@email.com            │
+  │  ▸ Guidance            │                                      │
+  │  ▸ Appearance          │  Profile   ●                         │
+  │                        │                                      │
+  │  ACCOUNT               │  [Sign out]  [Delete account]  [Save]│
+  │  ● Account             │                                      │
+  └────────────────────────┴──────────────────────────────────────┘
+"""
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog, QHBoxLayout, QVBoxLayout, QWidget, QLabel, QPushButton,
+    QFrame, QStackedWidget, QSlider, QComboBox, QCheckBox,
+    QMessageBox, QSizePolicy,
+)
+
+from gui.theme import get_qss, current_palette, FONT_SERIF
+from settings import settings, DEFAULTS
+
+
+class _NavItem(QPushButton):
+    def __init__(self, label: str, parent=None):
+        super().__init__(f"  {label}", parent)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(36)
+        self.setStyleSheet(
+            "QPushButton { text-align: left; background: transparent; border: none; "
+            "padding: 6px 16px; font-size: 13px; color: #7A7268; border-radius: 8px; }"
+            "QPushButton:hover { background: #FAF7F0; color: #1C1A17; }"
+            "QPushButton:checked { background: #F3EEFF; color: #7C3AED; font-weight: 600; }"
+        )
+
+
+class _SectionLabel(QLabel):
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setStyleSheet(
+            "font-size: 11px; font-weight: 600; color: #7A7268; "
+            "letter-spacing: 1px; padding: 16px 16px 6px 16px; background: transparent;"
+        )
+
+
+class _FormRow(QWidget):
+    """Label on the left, control on the right — Wispr style."""
+    def __init__(self, label: str, control: QWidget, parent=None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 8, 0, 8)
+        row.setSpacing(20)
+        lbl = QLabel(label)
+        lbl.setMinimumWidth(180)
+        lbl.setStyleSheet("font-size: 14px;")
+        row.addWidget(lbl)
+        row.addWidget(control, 1)
+
+
+class _SliderWithValue(QWidget):
+    def __init__(self, minimum, maximum, value, suffix="", on_change=None):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        self._slider = QSlider(Qt.Orientation.Horizontal)
+        self._slider.setMinimum(minimum)
+        self._slider.setMaximum(maximum)
+        self._slider.setValue(value)
+        self._label = QLabel(f"{value}{suffix}")
+        self._label.setMinimumWidth(50)
+        self._label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._suffix = suffix
+        self._slider.valueChanged.connect(lambda v: (
+            self._label.setText(f"{v}{suffix}"),
+            on_change(v) if on_change else None,
+        ))
+        layout.addWidget(self._slider, 1)
+        layout.addWidget(self._label)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Content pages
+# ─────────────────────────────────────────────────────────────────────
+
+class _GeneralPage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(40, 32, 40, 32)
+        layout.setSpacing(4)
+        title = QLabel("General")
+        title.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 26px;")
+        layout.addWidget(title)
+        layout.addSpacing(12)
+        info = QLabel("General settings for Halo.")
+        info.setStyleSheet("color: #7A7268; font-size: 13px;")
+        layout.addWidget(info)
+        layout.addStretch(1)
+
+
+class _VoicePage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(40, 32, 40, 32)
+        layout.setSpacing(4)
+        title = QLabel("Voice")
+        title.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 26px;")
+        layout.addWidget(title)
+        layout.addSpacing(16)
+
+        # Mic sensitivity
+        layout.addWidget(_FormRow("Microphone sensitivity",
+            _SliderWithValue(200, 1500, settings.get("mic_threshold_normal"),
+                             on_change=lambda v: settings.set("mic_threshold_normal", v))))
+        # Recording sensitivity
+        layout.addWidget(_FormRow("Recording sensitivity",
+            _SliderWithValue(800, 3000, settings.get("mic_threshold_exclusive"),
+                             on_change=lambda v: settings.set("mic_threshold_exclusive", v))))
+        # TTS voice
+        combo = QComboBox()
+        combo.addItems(["en-US-AriaNeural", "en-US-JennyNeural", "en-US-GuyNeural",
+                         "en-GB-SoniaNeural", "en-GB-RyanNeural", "en-AU-NatashaNeural"])
+        idx = combo.findText(settings.get("tts_voice"))
+        if idx >= 0: combo.setCurrentIndex(idx)
+        combo.currentTextChanged.connect(lambda v: settings.set("tts_voice", v))
+        layout.addWidget(_FormRow("TTS voice", combo))
+
+        # TTS speed
+        layout.addWidget(_FormRow("TTS speed",
+            _SliderWithValue(-50, 50, settings.get("tts_rate"), suffix="%",
+                             on_change=lambda v: settings.set("tts_rate", v))))
+        layout.addStretch(1)
+
+
+class _GuidancePage(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(40, 32, 40, 32)
+        layout.setSpacing(4)
+        title = QLabel("Guidance")
+        title.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 26px;")
+        layout.addWidget(title)
+        layout.addSpacing(16)
+
+        layout.addWidget(_FormRow("Click radius",
+            _SliderWithValue(40, 200, settings.get("click_radius"), suffix=" px",
+                             on_change=lambda v: settings.set("click_radius", v))))
+
+        layout.addWidget(_FormRow("Text-input advance",
+            _SliderWithValue(10, 40, int(settings.get("text_input_advance_sec") * 10),
+                             on_change=lambda v: settings.set("text_input_advance_sec", v / 10.0))))
+
+        vision = QCheckBox("Enabled")
+        vision.setChecked(settings.get("vision_fallback_enabled"))
+        vision.stateChanged.connect(lambda s: settings.set("vision_fallback_enabled", bool(s)))
+        layout.addWidget(_FormRow("Vision fallback", vision))
+
+        browser = QCheckBox("Enabled")
+        browser.setChecked(settings.get("browser_context_enabled"))
+        browser.stateChanged.connect(lambda s: settings.set("browser_context_enabled", bool(s)))
+        layout.addWidget(_FormRow("Browser page context", browser))
+        layout.addStretch(1)
+
+
+class _AccountPage(QWidget):
+    def __init__(self, auth_client=None, parent=None):
+        super().__init__(parent)
+        self._auth = auth_client
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(40, 32, 40, 32)
+        layout.setSpacing(4)
+        title = QLabel("Account")
+        title.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 26px;")
+        layout.addWidget(title)
+        layout.addSpacing(20)
+
+        # Email (read-only)
+        email = self._auth.email if self._auth else "Not signed in"
+        email_lbl = QLabel(email)
+        email_lbl.setStyleSheet("font-size: 14px; color: #1C1A17;")
+        layout.addWidget(_FormRow("Email", email_lbl))
+
+        # Profile picture placeholder
+        initial = email[0].upper() if email and email != "Not signed in" else "?"
+        avatar = QLabel(initial)
+        avatar.setFixedSize(40, 40)
+        avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        avatar.setStyleSheet(
+            "background: #7C3AED; color: white; border-radius: 20px; "
+            "font-weight: 600; font-size: 18px;"
+        )
+        layout.addWidget(_FormRow("Profile picture", avatar))
+
+        layout.addStretch(1)
+
+        # Footer: Sign out + Delete account + Save
+        footer = QHBoxLayout()
+        footer.setSpacing(12)
+
+        signout_btn = QPushButton("Sign out")
+        signout_btn.setMinimumHeight(38)
+        signout_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        signout_btn.setStyleSheet(
+            "QPushButton { background: #1C1A17; color: white; border: none; "
+            "border-radius: 10px; padding: 8px 20px; font-size: 13px; }"
+            "QPushButton:hover { background: #2E2A25; }"
+        )
+        signout_btn.clicked.connect(self._sign_out)
+
+        delete_btn = QPushButton("Delete account")
+        delete_btn.setMinimumHeight(38)
+        delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: none; color: #7A7268; "
+            "font-size: 13px; }"
+            "QPushButton:hover { color: #DC2626; }"
+        )
+
+        footer.addWidget(signout_btn)
+        footer.addWidget(delete_btn)
+        footer.addStretch(1)
+
+        save_btn = QPushButton("Save")
+        save_btn.setMinimumHeight(38)
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        save_btn.setStyleSheet(
+            "QPushButton { background: #1C1A17; color: white; border: none; "
+            "border-radius: 10px; padding: 8px 24px; font-size: 13px; font-weight: 600; }"
+            "QPushButton:hover { background: #2E2A25; }"
+        )
+        save_btn.clicked.connect(lambda: settings.save())
+        footer.addWidget(save_btn)
+
+        layout.addLayout(footer)
+
+    def _sign_out(self):
+        if self._auth:
+            self._auth.sign_out()
+        # Close the whole app — re-launch shows the auth window
+        import sys
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().quit()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Main settings modal
+# ─────────────────────────────────────────────────────────────────────
+
+class SettingsModal(QDialog):
+    def __init__(self, parent=None, auth_client=None):
+        super().__init__(parent)
+        self.setWindowTitle("Settings")
+        self.setMinimumSize(780, 520)
+        self.resize(850, 560)
+        self.setModal(True)
+
+        p = current_palette(settings.get("theme"))
+        self.setStyleSheet(f"""
+            QDialog {{ background: {p.bg}; }}
+            QLabel {{ background: transparent; color: {p.text}; }}
+        """)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        # ── Left sidebar ──
+        sidebar = QWidget()
+        sidebar.setFixedWidth(200)
+        sidebar.setStyleSheet(f"background: {p.bg}; border-right: 1px solid {p.border};")
+        sl = QVBoxLayout(sidebar)
+        sl.setContentsMargins(0, 12, 0, 12)
+        sl.setSpacing(0)
+
+        sl.addWidget(_SectionLabel("SETTINGS"))
+
+        self._navs = []
+        pages = ["General", "Voice", "Guidance"]
+        for i, name in enumerate(pages):
+            btn = _NavItem(name)
+            btn.clicked.connect(lambda _, idx=i: self._switch(idx))
+            sl.addWidget(btn)
+            self._navs.append(btn)
+
+        sl.addWidget(_SectionLabel("ACCOUNT"))
+
+        acct_btn = _NavItem("Account")
+        acct_btn.clicked.connect(lambda: self._switch(len(pages)))
+        sl.addWidget(acct_btn)
+        self._navs.append(acct_btn)
+
+        sl.addStretch(1)
+
+        # Version
+        ver = QLabel("Halo v1.0.0")
+        ver.setStyleSheet("color: #B8B0A3; font-size: 11px; padding: 8px 16px;")
+        sl.addWidget(ver)
+
+        layout.addWidget(sidebar)
+
+        # ── Content stack ──
+        self._stack = QStackedWidget()
+        self._stack.setStyleSheet(f"background: {p.surface};")
+        self._stack.addWidget(_GeneralPage())
+        self._stack.addWidget(_VoicePage())
+        self._stack.addWidget(_GuidancePage())
+        self._stack.addWidget(_AccountPage(auth_client=auth_client))
+        layout.addWidget(self._stack, 1)
+
+        # Default to General
+        self._switch(0)
+
+    def _switch(self, idx: int):
+        self._stack.setCurrentIndex(idx)
+        for i, nav in enumerate(self._navs):
+            nav.setChecked(i == idx)

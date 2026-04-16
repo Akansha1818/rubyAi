@@ -1,5 +1,13 @@
-"""Voice input using faster-whisper with wake word detection and VAD."""
+"""Voice input — microphone capture + VAD + cloud transcription via Groq.
 
+Whisper used to run locally via faster-whisper. Now all transcription is
+routed through halo-api's /api/transcribe endpoint which calls Groq's
+whisper-large-v3 with a rotating key pool. Faster, more accurate, no
+gigabyte model download, no CPU burn during transcription.
+"""
+
+import base64
+import io
 import os
 import sys
 import threading
@@ -12,32 +20,20 @@ import wave
 import numpy as np
 import sounddevice as sd
 
-# Conditional imports with graceful fallback
+# VAD is still local — it's tiny and no reason to remote it
 try:
     import webrtcvad
     HAS_VAD = True
 except ImportError:
     HAS_VAD = False
 
-try:
-    from faster_whisper import WhisperModel
-    HAS_WHISPER = True
-except ImportError:
-    HAS_WHISPER = False
-
-
-def get_model_dir() -> str:
-    """Get the directory for storing whisper models."""
-    if sys.platform == "win32":
-        base = os.environ.get("APPDATA", os.path.expanduser("~"))
-        return os.path.join(base, "Halo", "models")
-    else:
-        base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
-        return os.path.join(base, "Halo", "models")
-
 
 class VoiceInputManager:
-    """Manages always-on microphone listening with wake word detection."""
+    """Manages always-on microphone listening with wake word detection.
+
+    Audio is captured locally, packaged into a WAV, and POSTed to the
+    Halo backend which forwards it to Groq Whisper.
+    """
 
     SAMPLE_RATE = 16000
     CHANNELS = 1
@@ -48,22 +44,23 @@ class VoiceInputManager:
 
     # Class-level flag — set to True by app.py during exclusive modes
     # (recording, video learning) so the mic loop raises its energy
-    # threshold and only captures LOUD, direct-into-mic speech. This
-    # filters out ambient video/tutorial audio leaking through the speakers.
+    # threshold and only captures LOUD, direct-into-mic speech.
     exclusive_mode_active: bool = False
 
-    def __init__(self, on_command=None, prompt_provider=None):
+    def __init__(self, on_command=None, prompt_provider=None, backend=None):
+        """
+        backend: an instance of BackendClient — required for transcription.
+        If None, the manager tries to import and construct a default one
+        lazily on first transcription.
+        """
         self.on_command = on_command
         # Callable returning a string — smart Whisper prompt rebuilt per call.
-        # When None, no initial_prompt is passed (legacy behavior).
         self.prompt_provider = prompt_provider
+        self._backend = backend
         self._running = False
         self._stream = None
         self._thread = None
         self._audio_queue = queue.Queue()
-        self._model = None
-        self._model_loaded = False
-        self._model_lock = threading.Lock()  # serialize live-mic vs file transcribes
         self.session_active = False  # True after wake word — stays active
 
         # VAD
@@ -71,25 +68,16 @@ class VoiceInputManager:
         if HAS_VAD:
             self._vad = webrtcvad.Vad(2)  # aggressiveness 0-3
 
-    def _ensure_model(self):
-        """Lazy-load the whisper model (downloads on first run)."""
-        if self._model_loaded:
-            return
-        self._model_loaded = True
-        if HAS_WHISPER:
-            model_dir = get_model_dir()
-            os.makedirs(model_dir, exist_ok=True)
-            try:
-                print("[voice] Loading Whisper model (first run downloads ~500MB)...", flush=True)
-                self._model = WhisperModel(
-                    "small",
-                    device="cpu",
-                    compute_type="int8",
-                    download_root=model_dir,
-                )
-                print("[voice] Whisper model loaded")
-            except Exception as e:
-                print(f"[voice] Failed to load Whisper model: {e}")
+    def _get_backend(self):
+        if self._backend is not None:
+            return self._backend
+        try:
+            from backend_client import BackendClient
+            self._backend = BackendClient()
+        except Exception as e:
+            print(f"[voice] Failed to init backend client: {e}", flush=True)
+            self._backend = None
+        return self._backend
 
     def start(self):
         """Start listening for wake word."""
@@ -117,7 +105,6 @@ class VoiceInputManager:
 
     def _listen_loop(self):
         """Main listening loop — wake word detection then command capture."""
-        self._ensure_model()
         try:
             self._stream = sd.InputStream(
                 samplerate=self.SAMPLE_RATE,
@@ -132,25 +119,7 @@ class VoiceInputManager:
             self._running = False
             return
 
-        # Speech detection approach:
-        # 1. Collect audio while someone is speaking (energy > threshold)
-        # 2. When silence detected (1.5s), transcribe the whole utterance
-        # 3. Check if it starts with wake word "halo"
-        # This avoids cutting speech mid-sentence
-
-        speech_buffer = []
-        silence_count = 0
-        is_speaking = False
-        ENERGY_THRESHOLD_NORMAL = 800   # normal listening — direct speech only
-        ENERGY_THRESHOLD_EXCLUSIVE = 2200  # during recording/learning — MUCH higher
-                                            # so only loud, direct-into-mic speech
-                                            # triggers (ambient video audio is below this)
-        SILENCE_FRAMES_NEEDED = int(1.5 * self.SAMPLE_RATE / self.FRAME_SIZE)  # 1.5s silence — don't cut off mid-thought
-        MAX_SPEECH_FRAMES = int(15.0 * self.SAMPLE_RATE / self.FRAME_SIZE)  # 15s max
-
-        print(f"[voice] Mic stream started. Say 'Halo' followed by a command.", flush=True)
-
-        # Lazy import to avoid circular dependency
+        # Lazy-import to avoid circular dependency
         try:
             from voice_output import VoiceOutputManager
         except ImportError:
@@ -161,27 +130,51 @@ class VoiceInputManager:
         TTS_ECHO_GRACE_SEC = 0.8
         last_tts_end_time = 0.0
 
+        speech_buffer = []
+        silence_count = 0
+        is_speaking = False
+        # Thresholds are read from settings on every iteration so GUI
+        # slider changes apply live without a restart.
+        try:
+            from settings import settings as _settings
+        except ImportError:
+            _settings = None
+        def _threshold_normal():
+            return _settings.get("mic_threshold_normal", 450) if _settings else 450
+        def _threshold_exclusive():
+            return _settings.get("mic_threshold_exclusive", 1800) if _settings else 1800
+        # Seed locals so the first iteration has sensible values
+        ENERGY_THRESHOLD_NORMAL = _threshold_normal()
+        ENERGY_THRESHOLD_EXCLUSIVE = _threshold_exclusive()
+        SILENCE_FRAMES_NEEDED = int(1.5 * self.SAMPLE_RATE / self.FRAME_SIZE)
+        MAX_SPEECH_FRAMES = int(15.0 * self.SAMPLE_RATE / self.FRAME_SIZE)
+        # Pre-roll ring buffer: keep the last ~400 ms of audio at all times.
+        # When energy crosses the threshold, prepend this to speech_buffer so
+        # Whisper sees the FULL leading word ("do my", "stop this") instead of
+        # losing the first 60-100 ms while the threshold detector catches up.
+        # 400 ms / 30 ms-frame = ~13 frames.
+        from collections import deque as _deque
+        PREROLL_FRAMES = int(0.6 * self.SAMPLE_RATE / self.FRAME_SIZE)
+        preroll = _deque(maxlen=PREROLL_FRAMES)
+
+        print(f"[voice] Mic stream started. Say 'Halo' followed by a command.", flush=True)
+
         while self._running:
             try:
                 chunk = self._audio_queue.get(timeout=0.5)
             except queue.Empty:
                 continue
 
-            # TTS-aware mic gating: if Halo is currently speaking OR just
-            # finished speaking, drop the audio chunk instead of buffering it.
-            # This prevents the speaker-to-mic feedback loop where Halo
-            # transcribes its own TTS output.
+            # TTS-aware mic gating
             tts_active = bool(VoiceOutputManager and VoiceOutputManager.is_speaking)
             if tts_active:
                 last_tts_end_time = time.time()
-                # Discard any in-progress buffer — it's contaminated with TTS audio
                 if is_speaking:
                     speech_buffer.clear()
                     is_speaking = False
                     silence_count = 0
                 continue
             if (time.time() - last_tts_end_time) < TTS_ECHO_GRACE_SEC:
-                # Grace window right after TTS — keep discarding
                 if is_speaking:
                     speech_buffer.clear()
                     is_speaking = False
@@ -191,51 +184,62 @@ class VoiceInputManager:
             audio_data = chunk.flatten()
             energy = np.abs(audio_data).mean()
 
-            # Pick threshold based on whether an exclusive mode is active.
-            # During recording/learning we demand much louder input so
-            # ambient video audio bleeding through speakers gets ignored.
+            # Read fresh threshold every iteration so GUI slider changes
+            # take effect live. Reads are cheap — a dict lookup on settings.
             threshold = (
-                ENERGY_THRESHOLD_EXCLUSIVE
+                _threshold_exclusive()
                 if VoiceInputManager.exclusive_mode_active
-                else ENERGY_THRESHOLD_NORMAL
+                else _threshold_normal()
             )
 
             if energy > threshold:
-                # Sound detected
                 silence_count = 0
                 if not is_speaking:
                     is_speaking = True
-                    speech_buffer = []  # start fresh
+                    # Seed buffer with pre-roll so the first word isn't clipped
+                    speech_buffer = list(preroll)
                 speech_buffer.append(audio_data)
 
-                # Safety: don't buffer forever
                 if len(speech_buffer) > MAX_SPEECH_FRAMES:
                     is_speaking = False
                     speech_buffer.clear()
-            elif is_speaking:
-                # Silence while we were speaking
-                silence_count += 1
-                speech_buffer.append(audio_data)  # keep a bit of trailing silence
+            else:
+                # Always feed the pre-roll buffer so it's ready when speech starts
+                preroll.append(audio_data)
+                if is_speaking:
+                    silence_count += 1
+                    speech_buffer.append(audio_data)
 
-                if silence_count >= SILENCE_FRAMES_NEEDED:
-                    # Done speaking — transcribe the whole thing
-                    is_speaking = False
-                    if len(speech_buffer) > 10:  # at least ~300ms of audio
-                        combined = np.concatenate(speech_buffer)
-                        text = self._transcribe_audio(combined)
-                        if text:
-                            text_clean = text.strip()
-                            if text_clean:
-                                # TTS echo filter — if this is a fragment
-                                # of something Halo just said out loud,
-                                # drop it silently (speaker-to-mic bleed).
-                                if VoiceOutputManager and VoiceOutputManager.is_recent_tts_echo(text_clean):
-                                    print(f"[voice] dropped TTS echo: {text_clean!r}", flush=True)
-                                else:
-                                    print(f"[voice] Heard: '{text_clean}'", flush=True)
-                                    self._handle_utterance(text_clean)
-                    speech_buffer.clear()
-                    silence_count = 0
+                    if silence_count >= SILENCE_FRAMES_NEEDED:
+                        is_speaking = False
+                        if len(speech_buffer) > 10:
+                            combined = np.concatenate(speech_buffer)
+                            text = self._transcribe_audio(combined)
+                            if text:
+                                text_clean = text.strip()
+                                if text_clean:
+                                    # TTS echo filter
+                                    if VoiceOutputManager and VoiceOutputManager.is_recent_tts_echo(text_clean):
+                                        print(f"[voice] dropped TTS echo: {text_clean!r}", flush=True)
+                                    else:
+                                        print(f"[voice] Heard: '{text_clean}'", flush=True)
+                                        self._handle_utterance(text_clean)
+                        speech_buffer.clear()
+                        silence_count = 0
+
+    # Dictation mode — when the GUI rename dialog opens a mic prompt, it sets
+    # a callback here. Next transcript gets routed to the callback instead of
+    # the normal command router. Cleared after one use or on Esc.
+    _dictation_callback = None
+
+    @classmethod
+    def set_dictation_callback(cls, cb):
+        """Call with a one-shot function(text: str). Next utterance goes to it."""
+        cls._dictation_callback = cb
+
+    @classmethod
+    def clear_dictation_callback(cls):
+        cls._dictation_callback = None
 
     def _handle_utterance(self, text: str):
         """Check if utterance contains the wake word or is a session command."""
@@ -243,32 +247,35 @@ class VoiceInputManager:
 
         import re
 
+        # Dictation intercept — rename dialog is listening for a single phrase
+        if VoiceInputManager._dictation_callback is not None:
+            cb = VoiceInputManager._dictation_callback
+            VoiceInputManager._dictation_callback = None
+            try:
+                cb(text.strip())
+            except Exception as e:
+                print(f"[voice] dictation callback error: {e}", flush=True)
+            return
+
         if self.session_active:
-            # Session is active — pass everything directly as a command
-            # No wake word needed
             if text.strip() and self.on_command:
                 print(f"[voice] >>> Command: '{text.strip()}' <<<", flush=True)
                 self.on_command(text.strip())
             return
 
-        # Not in session — look for wake word
-        # Whisper often transcribes "halo" as "hello" — accept both
         wake_match = re.search(r'\b(halo|hello|hey halo|hey hello)\b', text_lower)
 
         if not wake_match:
-            return  # Not a wake word — ignore
+            return
 
-        # Activate session
         self.session_active = True
         print("[voice] Session activated — no need to say Halo again.", flush=True)
 
-        # Extract the command part (everything after "halo"/"hello")
         command_start = wake_match.end()
         command = text[command_start:].strip().strip(",").strip()
 
         if not command:
             print("[voice] Wake word heard but no command. Listening...", flush=True)
-            # Record a follow-up command
             command = self._record_command()
 
         if command and self.on_command:
@@ -276,7 +283,7 @@ class VoiceInputManager:
             self.on_command(command)
 
     def _record_command(self) -> str | None:
-        """Record audio until silence, then transcribe."""
+        """Record audio until silence, then transcribe via backend."""
         print("[voice] Recording command...")
         command_frames = []
         silence_frames = 0
@@ -294,14 +301,12 @@ class VoiceInputManager:
             audio_data = chunk.flatten()
             command_frames.append(audio_data)
 
-            # Check if this frame is silence using VAD or energy
             is_speech = True
             if self._vad:
                 try:
                     pcm_bytes = struct.pack(f"{len(audio_data)}h", *audio_data)
                     is_speech = self._vad.is_speech(pcm_bytes, self.SAMPLE_RATE)
                 except Exception:
-                    # Fallback to energy detection
                     energy = np.abs(audio_data).mean()
                     is_speech = energy > 300
             else:
@@ -324,88 +329,321 @@ class VoiceInputManager:
         print(f"[voice] Command transcribed: {text}")
         return text
 
+    # ── Audio → backend helpers ──────────────────────────────────────
+
+    def _audio_to_wav_bytes(self, audio: np.ndarray) -> bytes:
+        """Package int16 mono PCM into a WAV file in memory."""
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(self.CHANNELS)
+            wf.setsampwidth(2)  # int16
+            wf.setframerate(self.SAMPLE_RATE)
+            wf.writeframes(audio.tobytes())
+        return buf.getvalue()
+
+    def _transcribe_audio(self, audio: np.ndarray) -> str | None:
+        """Transcribe a PCM audio array by POSTing a WAV to the backend."""
+        backend = self._get_backend()
+        if backend is None:
+            return None
+
+        try:
+            wav_bytes = self._audio_to_wav_bytes(audio)
+            b64 = base64.b64encode(wav_bytes).decode("ascii")
+
+            init_prompt = ""
+            if self.prompt_provider:
+                try:
+                    init_prompt = self.prompt_provider() or ""
+                except Exception as e:
+                    print(f"[voice] prompt_provider error: {e}", flush=True)
+                    init_prompt = ""
+
+            result = backend.transcribe_audio(
+                b64, fmt="wav", prompt=init_prompt, language="en", timeout=15.0
+            )
+            text = (result or {}).get("text", "").strip()
+
+            # Leakage guard: if the transcript is basically the prompt, drop it
+            if text and init_prompt:
+                text_norm = text.lower().strip().rstrip(".,!?")
+                prompt_norm = init_prompt.lower().strip().rstrip(".,!?")
+                if text_norm == prompt_norm or (text_norm and text_norm in prompt_norm):
+                    print(f"[voice] dropped prompt leakage: '{text}'", flush=True)
+                    return None
+
+            # ── Garbage-transcript filter ────────────────────────────
+            # Whisper transcribes EVERYTHING, including 0.5s of background
+            # noise. Short / low-content transcripts get interpreted as
+            # commands by the LLM and cause hallucinated targets. Drop them.
+            if text:
+                stripped = text.lower().strip().rstrip(".,!?").strip()
+                # Tokenize
+                import re as _re
+                word_list = _re.findall(r"[a-zA-Z']+", stripped)
+                # 1. Empty or 1-word transcripts from short clips — drop
+                #    (except "stop" / "cancel" / "halo" which ARE valid)
+                if len(word_list) <= 1:
+                    keep_single = stripped in ("stop", "cancel", "halo", "next", "skip", "quit", "shutdown", "goodbye")
+                    if not keep_single:
+                        print(f"[voice] dropped too-short transcript: {text!r}", flush=True)
+                        return None
+                # 2. Mostly-filler transcripts (e.g. "this,", "that is", "you")
+                filler_only = {"this", "that", "you", "the", "a", "an", "and", "um", "uh", "hmm", "oh", "yeah", "yes", "no"}
+                non_filler = [w for w in word_list if w.lower() not in filler_only]
+                if len(word_list) <= 3 and len(non_filler) == 0:
+                    print(f"[voice] dropped filler-only transcript: {text!r}", flush=True)
+                    return None
+
+            return text if text else None
+        except Exception as e:
+            print(f"[voice] Transcription error: {e}", flush=True)
+            return None
+
     def transcribe_file(self, audio_path: str) -> str:
         """Transcribe a local audio/video file — returns concatenated text only."""
         full_text, _ = self.transcribe_file_detailed(audio_path)
         return full_text
 
+    # Groq Whisper has a hard 25 MB file cap. We target this size
+    # AFTER encoding but BEFORE base64 (which inflates by ~33%).
+    GROQ_MAX_BYTES = 24 * 1024 * 1024  # 24 MB safe margin under 25 MB
+    CHUNK_DURATION_SEC = 600  # 10-minute chunks for long tutorials
+
     def transcribe_file_detailed(self, audio_path: str) -> tuple:
-        """Transcribe and also return segment-level timestamps.
+        """Transcribe a local file (mp4/wav/mp3/etc.) and return segment-level timestamps.
 
-        Returns (full_text, segments) where segments is a list of
-        {"start": float, "end": float, "text": str} dicts.
-        Never raises — on error returns ("", []).
+        Strategy:
+          1. Always re-encode through ffmpeg with an aggressive compression
+             profile (opus 24kbps mono 12kHz) — ~180 KB per minute.
+          2. If the compressed file still exceeds GROQ_MAX_BYTES (very long
+             tutorials), split into CHUNK_DURATION_SEC chunks and transcribe
+             each chunk separately, then merge with offset timestamps.
+          3. Return (full_text, segments) — segments include timestamps that
+             are offset-adjusted across chunks so the video_learner gets a
+             single unified timeline.
         """
-        self._ensure_model()
-        if not self._model:
+        backend = self._get_backend()
+        if backend is None:
             return ("", [])
-        # Hold the lock so live-mic transcribes don't race with this one
-        with self._model_lock:
-            try:
-                seg_iter, _ = self._model.transcribe(audio_path, language="en")
-                segments = []
-                parts = []
-                for seg in seg_iter:
-                    text = seg.text.strip()
-                    parts.append(text)
-                    segments.append({
-                        "start": float(seg.start),
-                        "end": float(seg.end),
-                        "text": text,
-                    })
-                return (" ".join(parts).strip(), segments)
-            except Exception as e:
-                print(f"[voice] transcribe_file error: {e}", flush=True)
-                return ("", [])
 
-    def _transcribe_audio(self, audio: np.ndarray) -> str | None:
-        """Transcribe audio using faster-whisper."""
-        if not self._model:
-            return None
+        ffmpeg_path = self._resolve_ffmpeg()
+        if not ffmpeg_path:
+            print("[voice] No ffmpeg available for file transcription", flush=True)
+            return ("", [])
+
+        # ── Step 1: probe duration ──────────────────────────────────
+        duration = self._probe_duration(audio_path, ffmpeg_path)
+        print(f"[voice] audio duration: {duration:.1f}s", flush=True)
+
+        # ── Step 2: try a single-shot encode first ──────────────────
+        single_shot = self._encode_to_opus(audio_path, 0, duration, ffmpeg_path)
+        if single_shot is None:
+            return ("", [])
+        single_bytes, single_path = single_shot
 
         try:
-            # Write to temp wav file
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-                tmppath = f.name
-                with wave.open(f, "wb") as wf:
-                    wf.setnchannels(self.CHANNELS)
-                    wf.setsampwidth(2)  # int16
-                    wf.setframerate(self.SAMPLE_RATE)
-                    wf.writeframes(audio.tobytes())
+            if len(single_bytes) <= self.GROQ_MAX_BYTES:
+                print(f"[voice] single-shot encode: {len(single_bytes) // 1024} KB — sending whole file", flush=True)
+                return self._post_and_parse(single_bytes, "ogg", 0.0, backend)
 
-            # Build smart prompt from the provider (current app + routines + learned words).
-            # Word-list form — never a sentence — to prevent Whisper from parroting it.
-            init_prompt = None
-            if self.prompt_provider:
-                try:
-                    init_prompt = self.prompt_provider()
-                except Exception as e:
-                    print(f"[voice] prompt_provider error: {e}", flush=True)
-                    init_prompt = None
-
-            if init_prompt:
-                segments, _ = self._model.transcribe(
-                    tmppath, language="en", initial_prompt=init_prompt
-                )
-            else:
-                segments, _ = self._model.transcribe(tmppath, language="en")
-
-            text = " ".join(seg.text for seg in segments).strip()
-
-            # Leakage guard: if Whisper parroted the prompt back, drop the transcript.
-            if text and init_prompt:
-                text_norm = text.lower().strip().rstrip(".,!?")
-                prompt_norm = init_prompt.lower().strip().rstrip(".,!?")
-                if text_norm == prompt_norm or text_norm in prompt_norm:
-                    print(f"[voice] dropped prompt leakage: '{text}'", flush=True)
-                    text = ""
-
+            # Too big — need chunking
+            chunk_count = max(1, int((duration + self.CHUNK_DURATION_SEC - 1) // self.CHUNK_DURATION_SEC))
+            print(f"[voice] file too large ({len(single_bytes) // (1024*1024)} MB) — splitting into {chunk_count} chunks of {self.CHUNK_DURATION_SEC}s", flush=True)
+        finally:
             try:
-                os.unlink(tmppath)
+                os.unlink(single_path)
             except OSError:
                 pass
 
-            return text if text else None
+        # ── Step 3: chunked transcription ───────────────────────────
+        all_text_parts = []
+        all_segments = []
+        chunk_idx = 0
+        offset = 0.0
+
+        while offset < duration:
+            chunk_duration = min(self.CHUNK_DURATION_SEC, duration - offset)
+            print(f"[voice] chunk {chunk_idx + 1}: offset={offset:.1f}s dur={chunk_duration:.1f}s", flush=True)
+            encoded = self._encode_to_opus(audio_path, offset, chunk_duration, ffmpeg_path)
+            if encoded is None:
+                print(f"[voice] chunk {chunk_idx + 1} encode failed — skipping", flush=True)
+                offset += chunk_duration
+                chunk_idx += 1
+                continue
+            chunk_bytes, chunk_path = encoded
+            try:
+                if len(chunk_bytes) > self.GROQ_MAX_BYTES:
+                    # Chunk still too big — re-encode this chunk at even lower bitrate
+                    print(f"[voice] chunk {chunk_idx + 1} still too big, lowering bitrate", flush=True)
+                    try:
+                        os.unlink(chunk_path)
+                    except OSError:
+                        pass
+                    encoded = self._encode_to_opus(
+                        audio_path, offset, chunk_duration, ffmpeg_path, bitrate="12k"
+                    )
+                    if encoded is None:
+                        offset += chunk_duration
+                        chunk_idx += 1
+                        continue
+                    chunk_bytes, chunk_path = encoded
+
+                chunk_text, chunk_segments = self._post_and_parse(chunk_bytes, "ogg", offset, backend)
+                if chunk_text:
+                    all_text_parts.append(chunk_text)
+                if chunk_segments:
+                    all_segments.extend(chunk_segments)
+            finally:
+                try:
+                    os.unlink(chunk_path)
+                except OSError:
+                    pass
+
+            offset += chunk_duration
+            chunk_idx += 1
+
+        full_text = " ".join(all_text_parts).strip()
+        return (full_text, all_segments)
+
+    def _probe_duration(self, audio_path: str, ffmpeg_path: str) -> float:
+        """Return audio duration in seconds. Uses ffmpeg (ffprobe isn't bundled)."""
+        try:
+            import subprocess
+            # ffmpeg prints duration to stderr when run with just -i
+            result = subprocess.run(
+                [ffmpeg_path, "-hide_banner", "-i", audio_path],
+                capture_output=True, text=True, timeout=10
+            )
+            # Look for "Duration: HH:MM:SS.MS" in stderr
+            import re as _re
+            m = _re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", result.stderr)
+            if m:
+                h, mm, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
+                return h * 3600 + mm * 60 + s
         except Exception as e:
-            print(f"[voice] Transcription error: {e}")
+            print(f"[voice] duration probe failed: {e}", flush=True)
+        return 0.0
+
+    def _encode_to_opus(self, audio_path: str, start_sec: float, duration_sec: float,
+                        ffmpeg_path: str, bitrate: str = "24k") -> "tuple | None":
+        """Encode a slice of audio to opus (ogg container). Returns (bytes, tmp_path)
+        or None on failure. Opus at 24kbps mono 12kHz is ~180 KB per minute —
+        5× smaller than mp3 at equivalent intelligibility for speech."""
+        import subprocess
+        tmp = tempfile.NamedTemporaryFile(suffix=".ogg", delete=False).name
+        try:
+            cmd = [
+                ffmpeg_path,
+                "-hide_banner", "-loglevel", "error",
+                "-ss", f"{start_sec:.3f}",
+                "-t", f"{duration_sec:.3f}",
+                "-i", audio_path,
+                "-vn",
+                "-ac", "1",
+                "-ar", "12000",
+                "-c:a", "libopus",
+                "-b:a", bitrate,
+                "-application", "voip",  # optimize for speech
+                "-y",
+                tmp,
+            ]
+            subprocess.run(
+                cmd, check=True, timeout=180,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            with open(tmp, "rb") as f:
+                data = f.read()
+            if len(data) < 100:
+                # Empty encode — something went wrong
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                return None
+            return (data, tmp)
+        except subprocess.CalledProcessError as e:
+            print(f"[voice] opus encode failed: {e}", flush=True)
+            # Fall back to mp3 encoding if opus isn't available in this ffmpeg build
+            return self._encode_to_mp3_fallback(audio_path, start_sec, duration_sec, ffmpeg_path, tmp)
+        except Exception as e:
+            print(f"[voice] encode error: {e}", flush=True)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
             return None
+
+    def _encode_to_mp3_fallback(self, audio_path: str, start_sec: float,
+                                 duration_sec: float, ffmpeg_path: str, old_tmp: str):
+        """Fallback if libopus isn't available. mp3 at 32kbps mono 12kHz
+        is ~240 KB per minute — still much smaller than the old 64k mp3."""
+        import subprocess
+        try:
+            os.unlink(old_tmp)
+        except OSError:
+            pass
+        tmp = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False).name
+        try:
+            cmd = [
+                ffmpeg_path,
+                "-hide_banner", "-loglevel", "error",
+                "-ss", f"{start_sec:.3f}",
+                "-t", f"{duration_sec:.3f}",
+                "-i", audio_path,
+                "-vn",
+                "-ac", "1",
+                "-ar", "12000",
+                "-b:a", "32k",
+                "-y",
+                tmp,
+            ]
+            subprocess.run(
+                cmd, check=True, timeout=180,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            with open(tmp, "rb") as f:
+                data = f.read()
+            if len(data) < 100:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                return None
+            return (data, tmp)
+        except Exception as e:
+            print(f"[voice] mp3 fallback encode failed: {e}", flush=True)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            return None
+
+    def _post_and_parse(self, audio_bytes: bytes, fmt: str, time_offset: float, backend) -> tuple:
+        """POST one chunk to the backend and return (text, offset-adjusted segments)."""
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        # Opus in ogg container reports as 'ogg' — backend's Groq endpoint
+        # treats fmt as a hint for filename, the actual file content is what matters
+        result = backend.transcribe_audio(
+            b64, fmt=fmt, prompt="", language="en", timeout=180.0
+        )
+        text = (result or {}).get("text", "").strip()
+        segments = (result or {}).get("segments", []) or []
+        # Offset segment timestamps for chunked transcription
+        if time_offset > 0 and segments:
+            for seg in segments:
+                seg["start"] = float(seg.get("start", 0)) + time_offset
+                seg["end"] = float(seg.get("end", 0)) + time_offset
+        return (text, segments)
+
+    @staticmethod
+    def _resolve_ffmpeg() -> str:
+        """Find the ffmpeg binary. Tries imageio-ffmpeg first (bundled)."""
+        try:
+            import imageio_ffmpeg
+            path = imageio_ffmpeg.get_ffmpeg_exe()
+            if path and os.path.exists(path):
+                return path
+        except Exception:
+            pass
+        return "ffmpeg"

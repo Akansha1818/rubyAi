@@ -159,8 +159,47 @@ def _get_ui_elements_uncached(app_name: str = None, max_elements=500) -> list[di
         return []
 
 
-def find_element_by_name(target: str, elements: list[dict] = None) -> dict | None:
-    """Find a UI element by fuzzy name matching. Returns exact screen coordinates."""
+import re as _re
+
+
+# Wrapper-prefixed labels that are almost always semantically different from
+# their bare-word counterparts. "More Options" ≠ "Options", "Add Row" ≠ "Row".
+# Used by strict mode (video-learned routine replay) to avoid false matches
+# when the narrator said an exact word.
+_WRAPPER_PREFIXES = (
+    "more ", "new ", "add ", "all ", "open ", "close ",
+    "find ", "search ", "show ", "hide ", "edit ",
+    "insert ", "delete ", "remove ",
+)
+
+
+def find_element_by_name(target: str, elements: list[dict] = None,
+                          strict: bool = False, backend=None,
+                          app_name: str = "", context: str = "") -> dict | None:
+    """Find a UI element by fuzzy name matching. Returns exact screen coordinates.
+
+    Two matching modes:
+
+    LOOSE (default) — used by guide flow and recorded-routine replay:
+      1. Exact match (case-insensitive)
+      2. Substring match (target in label, or label in target)
+      3. Word-set overlap
+      Scores everything, returns best match above 0.25 threshold.
+      Permissive — "Options" will match "More Options" if nothing better exists.
+
+    STRICT (opt-in) — used by video-learned routine replay:
+      1. Exact match
+      2. Whole-word match in short labels, REJECTING wrapper-prefixed labels
+         (so "Options" never matches "More Options")
+      3. Pass 2 substring fallback but penalizes wrapper prefixes
+      4. LLM fallback (if `backend` is provided) — asks the LLM to pick the
+         best candidate by index from a short list. Handles non-English UIs
+         and novel wrapper patterns the hardcoded list doesn't know about.
+      Only returns a match with higher confidence.
+
+    backend: optional BackendClient instance for LLM fallback in strict mode
+    app_name / context: extra hints fed to the LLM when the fallback fires
+    """
     if elements is None:
         elements = get_ui_elements()
 
@@ -168,20 +207,30 @@ def find_element_by_name(target: str, elements: list[dict] = None) -> dict | Non
     if not target_lower:
         return None
 
-    # Pass 1: exact match (case-insensitive)
+    if strict:
+        return _find_strict(target_lower, elements, backend, app_name, context)
+
+    return _find_loose(target_lower, elements)
+
+
+def _find_loose(target_lower: str, elements: list[dict]) -> dict | None:
+    """Original loose matcher — permissive substring/overlap scoring."""
+    # Pass 1: exact match
     for el in elements:
         if el["label"].lower().strip() == target_lower:
             return el
 
-    # For short targets (numbers, single words < 4 chars), only accept exact match
     if len(target_lower) < 4:
         return None
 
-    # Pass 2: target contained in label or vice versa
+    # Pass 2: substring / word overlap
     best = None
-    best_score = 0
+    best_score = 0.0
+
     for el in elements:
         label = el["label"].lower().strip()
+        if not label:
+            continue
 
         # Contains match
         if target_lower in label:
@@ -197,12 +246,132 @@ def find_element_by_name(target: str, elements: list[dict] = None) -> dict | Non
 
         # Word overlap
         t_words = set(target_lower.split())
-        l_words = set(label.lower().split())
-        overlap = len(t_words & l_words)
-        if overlap > 0:
-            score = overlap / max(len(t_words), 1) * 0.8
+        l_words = set(label.split())
+        overlap = t_words & l_words
+        if overlap:
+            score = len(overlap) / max(len(t_words), 1) * 0.8
             if score > best_score:
                 best_score = score
                 best = el
 
     return best if best_score > 0.25 else None
+
+
+def _find_strict(target_lower: str, elements: list[dict],
+                 backend=None, app_name: str = "", context: str = "") -> dict | None:
+    """Strict matcher — whole-word matches only, rejects wrapper prefixes.
+    Falls back to LLM candidate-picker if local passes don't produce a match.
+
+    Used when we have high confidence in the target label (video-learned
+    routines). The narrator said "File" — we should match "File" or
+    "File Tab", never "New File" or "Open File".
+    """
+    # Pass 1: exact match (wins even in strict mode)
+    for el in elements:
+        if el["label"].lower().strip() == target_lower:
+            return el
+
+    if len(target_lower) < 4:
+        # Short targets — only exact match counts; LLM fallback not useful
+        return None
+
+    # Pass 2: whole-word match, skip wrapper-prefixed labels
+    best = None
+    best_score = 0.0
+    target_pattern = _re.compile(r"\b" + _re.escape(target_lower) + r"\b", _re.IGNORECASE)
+
+    for el in elements:
+        label_raw = (el.get("label") or "").strip()
+        if not label_raw:
+            continue
+        label_lower = label_raw.lower()
+
+        if any(label_lower.startswith(pfx) for pfx in _WRAPPER_PREFIXES):
+            continue
+
+        if target_pattern.search(label_lower):
+            score = len(target_lower) / max(len(label_lower), len(target_lower))
+            if abs(len(label_lower) - len(target_lower)) <= 3:
+                score += 0.2
+            if score > best_score:
+                best_score = score
+                best = el
+
+    if best is not None and best_score >= 0.45:
+        # Confident fast-path hit
+        return best
+
+    # Pass 3: substring fallback, but wrapper prefixes heavily penalized
+    for el in elements:
+        label_raw = (el.get("label") or "").strip()
+        if not label_raw:
+            continue
+        label_lower = label_raw.lower()
+
+        if target_lower in label_lower:
+            score = len(target_lower) / len(label_lower)
+            if any(label_lower.startswith(pfx) for pfx in _WRAPPER_PREFIXES):
+                score *= 0.4
+            if score > best_score:
+                best_score = score
+                best = el
+        elif label_lower in target_lower:
+            score = len(label_lower) / len(target_lower) * 0.85
+            if score > best_score:
+                best_score = score
+                best = el
+
+    if best is not None and best_score > 0.45:
+        return best
+
+    # ── Pass 4: LLM fallback ────────────────────────────────────────
+    # Hardcoded rules failed or weren't confident. Ask the LLM to pick
+    # the best candidate by INDEX from a short list. This handles
+    # non-English UIs, novel wrapper patterns, and semantic edge cases
+    # the hardcoded list doesn't cover.
+    if backend is None:
+        # No backend client → can't call LLM, return whatever local match we have
+        return best if best_score > 0.3 else None
+
+    # Build a deduplicated, non-empty candidate list (max 25 items)
+    seen_labels = set()
+    candidate_elements = []
+    candidate_labels = []
+    for el in elements:
+        label = (el.get("label") or "").strip()
+        if not label or len(label) > 120:
+            continue
+        key = label.lower()
+        if key in seen_labels:
+            continue
+        seen_labels.add(key)
+        candidate_elements.append(el)
+        candidate_labels.append(label)
+        if len(candidate_labels) >= 25:
+            break
+
+    if not candidate_labels:
+        return None
+
+    try:
+        print(f"[ui] strict matcher LLM fallback for '{target_lower}' ({len(candidate_labels)} candidates)", flush=True)
+        result = backend.match_element(
+            target=target_lower,
+            candidates=candidate_labels,
+            app_name=app_name or "Unknown",
+            context=context or "",
+        )
+        idx = int((result or {}).get("index", -1))
+        reason = (result or {}).get("reason", "")
+        if 0 <= idx < len(candidate_elements):
+            chosen = candidate_elements[idx]
+            print(f"[ui] LLM picked '{chosen.get('label', '?')}' — {reason}", flush=True)
+            return chosen
+        else:
+            print(f"[ui] LLM said no match — {reason}", flush=True)
+    except Exception as e:
+        print(f"[ui] LLM match fallback failed: {e}", flush=True)
+
+    # LLM said no match OR call failed. Return the best local candidate only
+    # if it was at least marginally confident.
+    return best if best_score > 0.3 else None

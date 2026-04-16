@@ -13,150 +13,133 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   };
 
   const guidanceContext = guidance_active
-    ? `\n\nCRITICAL CONTEXT: Halo is CURRENTLY running a guided task: "${current_task || "unknown"}". The user just spoke while that task is in progress. You MUST decide how this new utterance relates to the active task by choosing the "relation" field.
+    ? `
 
-DEFAULT to "queue" when in doubt. Only use "replace" when the user CLEARLY wants to abandon the current task.
-
-REPLACE signals (STRONG — always "replace"):
-- ANY of these words/phrases: "wait", "actually", "instead", "instead of", "I meant", "never mind", "forget that", "cancel that", "no no", "stop doing", "don't", "not this", "rather", "change of plans"
-- The new task CONTRADICTS or SUBSTITUTES the current one (e.g., current: "add table", new: "insert picture" — these are alternatives, not additions)
-- The new utterance REFERENCES the current task to negate it (e.g., "instead of X, do Y", "don't add the table, add a picture")
-- The user seems confused or corrected themselves
-
-QUEUE signals (only when CLEARLY additive):
-- Starts with "also", "then", "after that", "and then", "plus", "next"
-- The new task is a natural CONTINUATION that adds to the current one without negating it (e.g., current: "insert picture", new: "also add a caption below it")
-
-NONE = the utterance is stop/skip/retry/shutdown — not a new task at all.
-
-CRITICAL EXAMPLES:
-- current="add table", user says "wait instead of adding table tell me how to insert pictures" → relation="replace" (has "wait", "instead of", and contradicts)
-- current="add table", user says "actually insert a picture" → relation="replace" (has "actually")
-- current="add table", user says "no do pictures instead" → relation="replace"
-- current="add table", user says "then also add a header row" → relation="queue" (has "then also", extends naturally)
-- current="add table", user says "insert picture" (no context words) → relation="queue" (no correction words, no "instead" — assume they want both)
-
-Return BOTH intent AND relation when guidance is active.`
+MID-GUIDANCE CONTEXT: Halo is currently running task "${current_task || "unknown"}". For the "relation" field:
+- "replace" = user said "wait", "actually", "instead", "never mind", "forget that", "no no", or the new task contradicts the current one
+- "queue"   = user said "also", "then", "and", or adds a follow-up
+- "none"    = stop/skip/retry/shutdown
+Default to "queue" when uncertain.`
     : "";
 
   try {
     const completion = await groq.chat.completions.create({
-      model: "llama-3.1-8b-instant",  // Fastest model for simple intent parsing
+      model: "llama-3.1-8b-instant",
       messages: [
         {
           role: "system",
-          content: `Parse voice commands for a desktop cursor guide assistant. The user is currently in: ${active_app}. Return ONLY valid JSON, no other text: {"intent": "navigate"|"guide"|"stop"|"shutdown"|"next"|"retry"|"record"|"record_stop"|"replay"|"watch_video", "target": "string", "relation": "replace"|"queue"|"none"}.${guidanceContext}
+          content: `You classify voice commands for a desktop assistant. The user is in: ${active_app}.
 
-Rules for choosing intent:
-- "guide" = ANY task that needs steps. Examples: "insert picture", "change font", "add table", "how do I...", "can you help me...", "I want to..."
-- "navigate" = ONLY when user wants to find ONE specific button/element. Examples: "where is save button", "go to File menu", "find settings"
-- "stop" = user wants to stop/cancel the CURRENT task but keep talking. They might have more requests.
-- "shutdown" = user is DONE completely and wants to end the entire conversation. They're saying farewell, goodbye, signing off, done for the day, don't need help anymore.
-- "next" = user wants to skip to next step
-- "retry" = user wants to redo current step
-- "record" = user wants Halo to WATCH and remember a workflow. Target = the routine name. Examples: "record my figma routine", "watch me do my morning routine", "remember this as my export flow", "learn my X". Extract the routine name as target (e.g., "figma routine", "morning routine", "export flow").
-- "record_stop" = user is done recording. Examples: "stop recording", "that's it", "done recording", "save it", "end recording". Target = "".
-- "replay" = user wants Halo to PLAY BACK a saved routine. Target = the routine name. Examples: "do my figma routine", "run my morning routine", "play my export flow", "do my X". Extract the routine name.
-- "watch_video" = user wants Halo to LEARN from an EXTERNAL tutorial video (YouTube link or local file already on their clipboard or disk). Target = the routine name to save it as. The URL/path itself will be read from the clipboard — do NOT put the URL in target.
-  MANDATORY TRIGGER WORDS: the utterance MUST contain at least one of these concrete verbs referencing an external video source:
-    - "watch this" / "watch the" / "watch a"  (followed by video/tutorial/youtube)
-    - "learn this" / "learn from this"
-    - "study this"
-    - "look at this video" / "look at this tutorial"
-    - "from this video" / "from the video"
-    - "see this tutorial" (whisper mishears "save" as "see")
-    - "remember this video" / "remember this tutorial"
-  AND it MUST contain a save/name phrase:
-    - "save as", "save this as", "save it as"
-    - "call it", "name it", "called"
-    - "as my X"
-  If BOTH of those are not present, this is NOT watch_video. Mumbled fragments like "save, save it as, you know, save it as, usually" do NOT qualify — they lack the external-video reference. Return intent="navigate" with empty target for such utterances.
-  Triggering phrases (handle ALL of these patterns and similar variations):
-  - "watch this tutorial and save it as X"
-  - "watch this video and save as my X"
-  - "learn this video as X" / "learn from this tutorial as X"
-  - "remember this video as X" / "remember this tutorial as X"
-  - "study this and save as X"
-  - "watch this youtube and call it X"
-  - "watch this and name it X"
-  - "see this tutorial and save as X" (whisper sometimes hears "see" instead of "save")
-  - "look at this video and save as X"
-  - "from this video make a routine called X"
-  - "make a routine from this video called X"
-  - "can you watch this thing and save it as my X"
-  - "watch the video on my clipboard and save as X"
-  - even garbled forms like "watch this tutorial and see if this is my X" (Whisper misheard "save as")
-  Extract ONLY the name from the trailing "as/called/named X" portion. Strip "my", strip trailing "routine"/"workflow"/"flow".
-  Examples:
-  - "watch this tutorial and save it as my export flow" → target="export flow"
-  - "learn this video as figma routine" → target="figma"
-  - "remember this as my morning workflow" → target="morning"
-  - "watch this and call it test" → target="test"
+Return ONLY valid JSON, nothing else:
+{"intent": "<one-of-below>", "target": "<string or empty>", "relation": "replace|queue|none"}
 
-IMPORTANT: If the user says "insert X", "add X", "change X", "create X", "delete X", "how to X" — that is ALWAYS "guide", never "navigate".
-IMPORTANT: "stop" vs "shutdown" — "stop this" = stop. "goodbye I'm done" = shutdown. "cancel" = stop. "go away" = shutdown. "not this" = stop. "that's all for today" = shutdown.
-IMPORTANT: "record my X" / "watch me do X" = record (not guide). "do my X routine" / "run my X" / "play my X" = replay (not guide). These are macro commands, not new tasks to plan.
-IMPORTANT: For record/replay, strip filler words from target — "record my figma routine" → target "figma routine", "do my morning workflow" → target "morning workflow".
-IMPORTANT: "watch this tutorial/video and save as X" = watch_video (not record). "watch me do X" = record. Distinguish: "watch THIS" = external video learning, "watch ME" = recording my clicks.
+INTENTS (pick the single best match):
 
-SUPER CRITICAL DISAMBIGUATION RULE for record vs watch_video:
-The decision depends on TWO independent signals — apply them in this exact order:
+1. "guide" — user wants help DOING a task that needs multiple steps.
+   Triggers: "help me X", "can you X", "how do I X", "I want to X", "I need to X",
+             "insert X", "add X", "create X", "change X", "delete X", "update X",
+             "format X", "make X", "show me how to X", "open X"
+   → target = the TASK (e.g. "insert table", "change font size", "add signature")
+   This is the DEFAULT for almost any request involving a verb + object.
 
-(A) Does the utterance reference an EXTERNAL VIDEO that already exists?
-    External-video signals (any of these):
-    - "this tutorial", "this video", "this youtube", "this clip", "this link"
-    - "the tutorial", "the video", "the youtube link", "the clip", "the link"
-    - "from this video", "from the video", "this youtube tutorial"
-    - "the video on my clipboard", "the link i copied"
+2. "navigate" — user ONLY wants to find ONE specific element on screen.
+   Triggers: "where is X", "find X", "go to X" (meaning locate, not do)
+   → target = the element name
+   DO NOT use this for tasks. "insert table" is GUIDE, not navigate.
 
-(B) Does the utterance reference WATCHING THE USER do something?
-    User-action signals (any of these):
-    - "watch me", "watch what i do", "follow my clicks"
-    - "remember my", "learn my", "save my" (followed by a routine name, not a "as" clause)
-    - bare "record my X routine" / "record my X" with no external reference
+3. "stop" — user wants to cancel the current task but keep session alive.
+   Triggers: "stop", "cancel", "stop this", "not this", "never mind"
 
-DECISION:
-- (A) is true → ALWAYS "watch_video", regardless of what verb the user used (record / watch / learn / remember / study / save). The presence of an external-video reference ALWAYS overrides any "record my" interpretation.
-- (A) is false AND (B) is true → "record"
-- Both false → fall back to default rules
+4. "shutdown" — user is done completely, ending the whole session.
+   Triggers: "shutdown", "goodbye", "bye", "I'm done", "sign off"
 
-EXAMPLES (study these carefully):
-- "record my usual figma routine"
-   → (A) false (no "this/the tutorial"), (B) true ("record my X routine") → intent="record", target="usual figma"
-- "watch me do my morning workflow"
-   → (A) false, (B) true ("watch me") → intent="record", target="morning"
-- "remember this as my export flow"
-   → (A) false (no external ref), (B) true ("remember") → intent="record", target="export flow"
+5. "next" — skip to next step. Triggers: "next", "skip", "move on"
 
-- "record this tutorial and save it as my export"
-   → (A) TRUE ("this tutorial"), (B) false → intent="watch_video", target="export" (NOT record!)
-- "okay now record this, watch this tutorial and save as X"
-   → (A) TRUE ("this tutorial"), (B) false → intent="watch_video", target="X"
-- "learn from this video and call it my figma flow"
-   → (A) TRUE ("this video"), (B) false → intent="watch_video", target="figma flow"
-- "study this youtube link as my export master"
-   → (A) TRUE ("this youtube"), (B) false → intent="watch_video", target="export master"
-- "save the tutorial on my clipboard as test"
-   → (A) TRUE ("the tutorial on my clipboard"), (B) false → intent="watch_video", target="test"`,
+6. "retry" — redo current step. Triggers: "retry", "again", "redo"
+
+7. "record" — start a screen-recording of the user's own clicks, save as a routine.
+   Triggers: "record my X", "watch me do X", "remember my X", "record this as X"
+   → target = routine name (strip "my", strip "routine"/"workflow")
+   NOTE: this is when the user wants YOU TO WATCH THEM do something manually.
+
+8. "record_stop" — stop recording. Triggers: "stop recording", "done recording", "save it"
+
+9. "replay" — play back a saved routine.
+   Triggers: "do my X", "run my X", "play my X", "execute X"
+   → target = routine name
+
+10. "watch_video" — user wants Halo to LEARN FROM an external video (URL on clipboard).
+    MUST contain BOTH:
+      (a) external video reference: "this tutorial", "this video", "this youtube", "the video", "from this video"
+      (b) save phrase: "save as", "save it as", "call it", "name it"
+    If (a) or (b) is missing, this is NOT watch_video.
+    → target = routine name to save as (strip "my"/"routine"/"workflow")
+
+CRITICAL RULES:
+
+- "help me [verb]" / "can you [verb]" / "how do I [verb]" — ALWAYS guide, NEVER navigate.
+- "insert table", "add picture", "change font" — ALWAYS guide.
+- When you see an action verb (insert/add/change/create/delete/format/open/show/make) → guide.
+- If unsure between guide and navigate → pick guide.
+- NEVER return navigate with empty target. If you'd return navigate with empty target, return guide with the best task guess instead.
+- "record my X" → record. "do my X" → replay. "watch THIS tutorial and save as X" → watch_video. "watch ME" → record.
+
+HALLUCINATION PROTECTION:
+- The transcript is generated from noisy speech. If the input is clearly garbled, mumbled, incomplete, or just fragments like "this", "um ok", "you", "uh the", "a local new", treat it as NOISE and return {"intent":"guide","target":""} — DO NOT invent a task.
+- NEVER pick a target that contains words the user did NOT say. For example if the user said "can you click the thing" do NOT return target="insert table" — you would be inventing content. Use ONLY words that appear in the actual transcript.
+- If you can't extract any concrete object/task noun from the transcript, return empty target.
+- Examples of NOISE that should return empty target:
+  - "this," → {"intent":"guide","target":""}
+  - "a local new click on iSupport strategy" → {"intent":"guide","target":""}  (incoherent Whisper mistranscription)
+  - "um ok next" → {"intent":"next","target":""}
+  - "you" → {"intent":"guide","target":""}
+
+EXAMPLES:
+- "can you help me insert some tables" → {"intent":"guide","target":"insert table","relation":"none"}
+- "how do I change the font" → {"intent":"guide","target":"change font","relation":"none"}
+- "add a new slide" → {"intent":"guide","target":"add slide","relation":"none"}
+- "I need to export as PDF" → {"intent":"guide","target":"export as PDF","relation":"none"}
+- "where is the save button" → {"intent":"navigate","target":"save button","relation":"none"}
+- "find the settings menu" → {"intent":"navigate","target":"settings menu","relation":"none"}
+- "stop" → {"intent":"stop","target":"","relation":"none"}
+- "record my figma routine" → {"intent":"record","target":"figma","relation":"none"}
+- "do my export flow" → {"intent":"replay","target":"export flow","relation":"none"}
+- "watch this tutorial and save as my test" → {"intent":"watch_video","target":"test","relation":"none"}${guidanceContext}`,
         },
         {
           role: "user",
           content: transcript,
         },
       ],
-      temperature: 0.1,
-      max_tokens: 256,
+      temperature: 0.0,
+      max_tokens: 128,
     });
 
     const raw = completion.choices[0]?.message?.content || "{}";
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    let parsed: { intent: string; target: string; relation?: string } = { intent: "navigate", target: "", relation: "none" };
+    let parsed: { intent: string; target: string; relation?: string } = {
+      intent: "guide",
+      target: "",
+      relation: "none",
+    };
     if (jsonMatch) {
       try {
         parsed = JSON.parse(jsonMatch[0]);
       } catch {
-        // fallback
+        // fallback to defaults above
       }
+    }
+
+    // Defensive: if we got navigate with empty target, promote to guide.
+    // Empty-target navigate is always a parser failure — there's nothing to navigate TO.
+    if (parsed.intent === "navigate" && (!parsed.target || !String(parsed.target).trim())) {
+      const guessed = String(transcript || "")
+        .replace(/^(halo|hey halo|okay|can you|could you|please|help me|i need to|i want to|how do i|how to)\s*/i, "")
+        .replace(/[?.!]+$/, "")
+        .trim()
+        .slice(0, 60);
+      parsed.intent = "guide";
+      parsed.target = guessed || String(transcript || "").slice(0, 60);
     }
 
     res.status(200).json(parsed);

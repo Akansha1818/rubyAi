@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"change the font size\",\"active_app\":\"Word\"}')",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"where is the save button\",\"active_app\":\"Word\"}')",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"I can stop this\",\"active_app\":\"Word\"}')",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"add a table here\",\"active_app\":\"Word\"}')",
+      "Bash(python -c ':*)",
+      "Bash(taskkill //F //PID 15028)",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"stop this\",\"active_app\":\"Word\"}')",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"goodbye I am done\",\"active_app\":\"Word\"}')",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"cancel it\",\"active_app\":\"Word\"}')",
+      "Bash(curl -s -X POST http://localhost:3000/api/parse-command -H \"Content-Type: application/json\" -d '{\"transcript\":\"thats all for today thanks\",\"active_app\":\"Word\"}')",
+      "Skill(update-config)",
+      "Skill(update-config:*)",
+      "Bash(claude mcp:*)",
+      "Bash(where claude:*)",
+      "Bash(grep -r \"class\\\\|def\\\\|export\\\\|function\" /c/Users/Lenovo/Desktop/Halo/Halo-Windows/*.py --include=\"*.py\")",
+      "Bash(python -m py_compile app.py memory.py screen_capture.py step_watcher.py recorder.py agents/executor.py)",
+      "Bash(python -m py_compile c:/Users/Lenovo/Desktop/Halo/Halo-Windows/agents/executor.py)",
+      "Bash(python -m py_compile c:/Users/Lenovo/Desktop/Halo/Halo-Windows/voice_input.py c:/Users/Lenovo/Desktop/Halo/Halo-Windows/app.py)",
+      "Bash(python -m py_compile c:/Users/Lenovo/Desktop/Halo/Halo-Windows/app.py c:/Users/Lenovo/Desktop/Halo/Halo-Windows/backend_client.py)",
+      "Bash(python -m py_compile c:/Users/Lenovo/Desktop/Halo/Halo-Windows/app.py c:/Users/Lenovo/Desktop/Halo/Halo-Windows/agents/executor.py)",
+      "Bash(python -m py_compile c:/Users/Lenovo/Desktop/Halo/Halo-Windows/app.py c:/Users/Lenovo/Desktop/Halo/Halo-Windows/agents/executor.py c:/Users/Lenovo/Desktop/Halo/Halo-Windows/step_watcher.py)",
+      "Bash(python -m py_compile c:/Users/Lenovo/Desktop/Halo/Halo-Windows/step_watcher.py)",
+      "Bash(python -m py_compile /c/Users/Lenovo/Desktop/Halo/Halo-Windows/app.py /c/Users/Lenovo/Desktop/Halo/Halo-Windows/recorder.py)",
+      "Bash(python -m py_compile /c/Users/Lenovo/Desktop/Halo/Halo-Windows/ui_elements.py /c/Users/Lenovo/Desktop/Halo/Halo-Windows/step_watcher.py)",
+      "Bash(ls -la /c/Users/Lenovo/Desktop/Halo/Halo-Windows/*.py)"
+    ]
+  }
+}

@@ -127,11 +127,16 @@ class RoutineRecorder:
             return
 
         label = best.get("label", "")
+        # Store the USER'S actual click coordinates, not the matched element's
+        # center. UIA often returns multiple elements with the same label
+        # (ribbon button vs. dropdown menu container) and the centers can be
+        # 100+ px off from where the user actually clicked. The label is for
+        # re-finding the element on replay; the (x,y) is the safety fallback.
         with self._lock:
             self._steps.append({
                 "label": label,
-                "x": best.get("x", cx),
-                "y": best.get("y", cy),
+                "x": cx,
+                "y": cy,
                 "action": "click",
             })
-        print(f"[recorder]   · {len(self._steps)}. '{label}' ({best.get('x')},{best.get('y')})", flush=True)
+        print(f"[recorder]   · {len(self._steps)}. '{label}' click=({cx},{cy}) elem=({best.get('x')},{best.get('y')})", flush=True)

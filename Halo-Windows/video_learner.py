@@ -360,6 +360,10 @@ class VideoLearner:
                     print("[learner] ffmpeg not found — skipping vision refinement", flush=True)
 
             # ── Step 6: Save as routine ────────────────────────────────
+            # source="video" tag tells the executor to use STRICT element
+            # matching at replay time. Video narrators say specific words
+            # ("File", "Options", "Language") and we should not fuzzy-match
+            # those to wrapper-prefixed labels like "More Options".
             routine_steps = [
                 {
                     "label": refined_targets[i],
@@ -369,6 +373,7 @@ class VideoLearner:
                     "unmatched": True,
                     "instruction": steps[i],
                     "video_timestamp": timestamps[i] if timestamps[i] >= 0 else None,
+                    "source": "video",
                 }
                 for i in range(n)
             ]

@@ -1,0 +1,45 @@
+name: Build macOS App
+
+on:
+  push:
+    branches: [main]
+    paths: ['Halo-macOS/**']
+  pull_request:
+    branches: [main]
+    paths: ['Halo-macOS/**']
+
+jobs:
+  build:
+    runs-on: macos-14
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_15.4.app
+
+      - name: Build
+        working-directory: Halo-macOS
+        run: |
+          xcodebuild -project Halo.xcodeproj \
+            -scheme Halo \
+            -configuration Release \
+            -derivedDataPath build \
+            -destination "platform=macOS" \
+            CODE_SIGN_IDENTITY="-" \
+            build
+
+      - name: Create DMG
+        working-directory: Halo-macOS
+        run: |
+          APP_PATH="build/Build/Products/Release/Halo.app"
+          if [ -d "$APP_PATH" ]; then
+            hdiutil create -volname "Halo" -srcfolder "$APP_PATH" -ov -format UDZO build/Halo.dmg
+          fi
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: halo-macos-dmg
+          path: Halo-macOS/build/Halo.dmg
+          if-no-files-found: warn

@@ -303,6 +303,7 @@ class MemoryStore:
                 "times_replayed": 0,
             }
             self._save()
+        self._fire_changed()
         print(f"[memory] Saved routine '{key}' with {len(steps)} steps", flush=True)
 
     def get_routine(self, name: str) -> Optional[dict]:
@@ -328,9 +329,78 @@ class MemoryStore:
                 routine["times_replayed"] = routine.get("times_replayed", 0) + 1
                 self._save()
 
+    def update_routine_steps(self, name: str, new_steps: list) -> bool:
+        """Replace an existing routine's steps in-place. Used when replay
+        fails and we've healed the routine with fresh docs from Tavily.
+
+        Keeps the original steps as `previous_steps` for debugging and
+        bumps a `healed_count` so we can tell users when we've auto-fixed
+        something for them. Returns True if the routine existed and was
+        updated, False otherwise.
+        """
+        key = self._normalize_routine_name(name)
+        if not new_steps:
+            return False
+        with self._lock:
+            routine = self._kb.get("routines", {}).get(key)
+            if not routine:
+                return False
+            routine["previous_steps"] = routine.get("steps", [])
+            routine["steps"] = new_steps
+            routine["healed_count"] = routine.get("healed_count", 0) + 1
+            routine["last_healed_at"] = time.time()
+            self._save()
+        print(f"[memory] Healed routine '{key}' — replaced {len(routine['previous_steps'])} steps with {len(new_steps)}", flush=True)
+        return True
+
     def list_routines(self) -> list[str]:
         with self._lock:
             return list(self._kb.get("routines", {}).keys())
+
+    def list_routines_full(self) -> list[dict]:
+        """Return the full routine dicts as a list, for GUI consumption.
+        Each dict is a shallow copy — callers shouldn't mutate the KB."""
+        with self._lock:
+            return [dict(r) for r in self._kb.get("routines", {}).values()]
+
+    def rename_routine(self, old_name: str, new_name: str) -> tuple[bool, str]:
+        """Rename a routine. Returns (ok, error_message).
+        Preserves all metadata (created_at, times_replayed, steps)."""
+        old_key = self._normalize_routine_name(old_name)
+        new_key = self._normalize_routine_name(new_name)
+        if not old_key or not new_key:
+            return False, "Name can't be empty."
+        if old_key == new_key:
+            return True, ""  # no-op
+        with self._lock:
+            routines = self._kb.get("routines", {})
+            if old_key not in routines:
+                return False, f"Routine '{old_name}' not found."
+            if new_key in routines:
+                return False, f"A routine called '{new_name}' already exists."
+            routine = routines.pop(old_key)
+            routine["name"] = new_key
+            routine["display_name"] = new_name.strip()
+            routines[new_key] = routine
+            self._save()
+        self._fire_changed()
+        print(f"[memory] Renamed routine '{old_key}' -> '{new_key}'", flush=True)
+        return True, ""
+
+    # ── Change hooks (for GUI / cloud sync) ───────────────────────────
+
+    def on_routine_changed(self, callback) -> None:
+        """Register a zero-arg callback that fires when any routine changes."""
+        if not hasattr(self, "_change_listeners"):
+            self._change_listeners = []
+        self._change_listeners.append(callback)
+
+    def _fire_changed(self) -> None:
+        for cb in getattr(self, "_change_listeners", []):
+            try:
+                cb()
+            except Exception as e:
+                print(f"[memory] change listener error: {e}", flush=True)
 
     @staticmethod
     def _routine_signature(steps: list[dict]) -> tuple:
@@ -367,8 +437,12 @@ class MemoryStore:
             if key in routines:
                 del routines[key]
                 self._save()
-                return True
-        return False
+                deleted = True
+            else:
+                deleted = False
+        if deleted:
+            self._fire_changed()
+        return deleted
 
     # ── Learned vocabulary (for Whisper prompt biasing) ───────────────
 

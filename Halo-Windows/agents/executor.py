@@ -29,7 +29,18 @@ class ExecutorAgent:
         self.cancelled = False
 
     def execute(self, step_index: int, step_text: str, target_name: str,
-                app_name: str, all_elements: list[dict]) -> dict:
+                app_name: str, all_elements: list[dict],
+                strict_match: bool = False,
+                recorded_xy: tuple | None = None) -> dict:
+        """Find the target element, speak the step, move the cursor.
+
+        strict_match: when True, use the strict element matcher (whole-word
+        match + wrapper-prefix rejection + LLM fallback). Used ONLY for
+        video-learned routine replays where the narrator said a specific
+        word and we must not fuzzy-match to wrapper-prefixed labels like
+        "More Options". For regular guide flows and recorded-routine replay,
+        strict_match is False (loose matching, more permissive).
+        """
         self.reset()
         result = {
             "success": False,
@@ -61,17 +72,40 @@ class ExecutorAgent:
                 pass
 
         if target_name and not found:
+            # Recorded routine fast path: trust the recorder over the cache.
+            # The recorder captured the user's actual click. The element
+            # cache may hold stale or fuzzy-matched coordinates from a
+            # previous bad vision/UIA match. Use recorded coords directly.
+            if recorded_xy and (recorded_xy[0] or recorded_xy[1]):
+                cx, cy = int(recorded_xy[0]), int(recorded_xy[1])
+                found = True
+                print(f"[executor] RECORDED ({cx}, {cy}) for '{target_name}'", flush=True)
+
+        if target_name and not found:
             # Check memory cache
             confidence = self.memory.get_element_confidence(app_name, target_name)
             cached = self.memory.get_element_coords(app_name, target_name)
 
-            if confidence > 0.85 and cached:
+            # In STRICT mode (video-learned routines), skip the element
+            # memory cache. Cached coordinates were populated by the loose
+            # matcher and may point at the wrong button ("More Options"
+            # at the title bar instead of File → Options at bottom-left).
+            # Always re-scan in strict mode for correctness.
+            if not strict_match and confidence > 0.85 and cached:
                 cx, cy = cached
                 found = True
                 print(f"[executor] CACHED ({cx}, {cy})", flush=True)
             else:
-                # UI Automation lookup
-                matched = find_element_by_name(target_name, all_elements)
+                # UI Automation lookup — strict mode uses whole-word
+                # matching + LLM fallback for video routines.
+                matched = find_element_by_name(
+                    target_name,
+                    all_elements,
+                    strict=strict_match,
+                    backend=self.backend if strict_match else None,
+                    app_name=app_name,
+                    context=step_text,
+                )
                 if matched:
                     matched_label = matched.get("label", "") or ""
                     # Reject obviously-junk matches: super long labels (browser
@@ -92,9 +126,22 @@ class ExecutorAgent:
                         found = True
                         result["matched_label"] = matched_label
                         print(f"[executor] FOUND ({cx}, {cy}) '{matched_label}'", flush=True)
+                if not found and recorded_xy and (recorded_xy[0] or recorded_xy[1]):
+                    # Recorded routine fallback: the user actually clicked here
+                    # at record time. Trust it before falling through to vision.
+                    cx, cy = int(recorded_xy[0]), int(recorded_xy[1])
+                    found = True
+                    print(f"[executor] RECORDED FALLBACK ({cx}, {cy}) for '{target_name}'", flush=True)
+
                 if not found:
-                    # Vision fallback — only if we have a backend and the UI scan isn't empty
-                    if self.backend and len(all_elements) > 0:
+                    # Vision fallback — only if a backend is available, the UI
+                    # scan isn't empty, AND the user hasn't disabled it in settings.
+                    try:
+                        from settings import settings as _settings
+                        vision_enabled = _settings.get("vision_fallback_enabled", True)
+                    except Exception:
+                        vision_enabled = True
+                    if self.backend and len(all_elements) > 0 and vision_enabled:
                         print(f"[executor] '{target_name}' miss — trying vision", flush=True)
                         shot = grab_screen_b64()
                         if shot:

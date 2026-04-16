@@ -28,21 +28,74 @@ class BackendClient:
             "active_app": active_app,
         })
 
-    def get_steps(self, app_name: str, command: str, screenshot_base64: str = None, ui_element_names: list = None) -> dict:
-        """POST /api/steps — get step-by-step guidance."""
+    def get_steps(self, app_name: str, command: str, screenshot_base64: str = None,
+                  ui_element_names: list = None, current_url: str = "",
+                  page_title: str = "", web_context: str = "") -> dict:
+        """POST /api/steps — get step-by-step guidance.
+
+        Optional browser context (current_url + page_title) helps the planner
+        give page-specific steps. Optional web_context is fresh doc text
+        from a Tavily search — used as fallback when the first plan fails.
+        """
         body = {"app_name": app_name, "command": command}
         if screenshot_base64:
             body["screenshot_base64"] = screenshot_base64
         if ui_element_names:
             body["ui_element_names"] = ui_element_names
+        if current_url:
+            body["current_url"] = current_url
+        if page_title:
+            body["page_title"] = page_title
+        if web_context:
+            body["web_context"] = web_context
         return self._post("/api/steps", body)
 
-    def search_steps(self, app_name: str, command: str, ui_element_names: list) -> dict:
-        """POST /api/search-steps — expert knowledge steps with UI element matching."""
-        return self._post("/api/search-steps", {
+    def search_steps(self, app_name: str, command: str, ui_element_names: list,
+                     current_url: str = "", page_title: str = "",
+                     web_context: str = "") -> dict:
+        """POST /api/search-steps — expert knowledge steps with UI element matching.
+
+        Browser context + optional web_context same as get_steps.
+        """
+        body = {
             "app_name": app_name,
             "command": command,
             "ui_element_names": ui_element_names,
+        }
+        if current_url:
+            body["current_url"] = current_url
+        if page_title:
+            body["page_title"] = page_title
+        if web_context:
+            body["web_context"] = web_context
+        return self._post("/api/search-steps", body)
+
+    def search_web(self, query: str, max_results: int = 3,
+                   include_domains: list = None) -> dict:
+        """POST /api/search-web — Tavily-backed web search for docs fallback.
+
+        Returns {answer: str, sources: [{url, title, content}]}. Never raises
+        on transient errors — returns {answer: "", sources: [], error: "..."}.
+        """
+        body = {"query": query, "max_results": max_results}
+        if include_domains:
+            body["include_domains"] = include_domains
+        return self._post("/api/search-web", body)
+
+    def match_element(self, target: str, candidates: list, app_name: str,
+                      context: str = "") -> dict:
+        """POST /api/match-element — LLM picks the best candidate by index.
+
+        Used as a fallback when the local strict matcher fails. The LLM
+        returns an index into the candidates list (or -1 if none match).
+        Returns {index: int, reason: str}. Never raises — on error returns
+        {index: -1, reason: "..."}.
+        """
+        return self._post("/api/match-element", {
+            "target": target,
+            "candidates": candidates[:30],  # cap to keep prompt small
+            "app_name": app_name,
+            "context": context or "",
         })
 
     def get_video_steps(self, transcript: str, app_name: str, segments: list = None) -> dict:
@@ -66,6 +119,38 @@ class BackendClient:
             "narration_context": narration_context,
             "app_name": app_name,
         })
+
+    def transcribe_audio(self, audio_base64: str, fmt: str = "wav",
+                         prompt: str = "", language: str = "en",
+                         timeout: float = 30.0) -> dict:
+        """POST /api/transcribe — send audio to Groq Whisper via the backend.
+
+        Returns {text: str, segments: list}. Never raises — on error returns
+        {text: "", segments: [], error: "..."} so callers can fall back.
+        """
+        try:
+            url = f"{self.base_url}/api/transcribe"
+            resp = self.session.post(
+                url,
+                json={
+                    "audio_base64": audio_base64,
+                    "format": fmt,
+                    "prompt": prompt or "",
+                    "language": language,
+                },
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            return resp.json()
+        except requests.exceptions.Timeout:
+            print("[backend] Timeout calling /api/transcribe", flush=True)
+            return {"text": "", "segments": [], "error": "timeout"}
+        except requests.exceptions.ConnectionError:
+            print("[backend] Connection error calling /api/transcribe", flush=True)
+            return {"text": "", "segments": [], "error": "unreachable"}
+        except Exception as e:
+            print(f"[backend] transcribe_audio error: {e}", flush=True)
+            return {"text": "", "segments": [], "error": str(e)}
 
     def classify_stop(self, transcript: str, context: str) -> dict:
         """POST /api/classify-stop — is this utterance a stop command?

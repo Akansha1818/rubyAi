@@ -15,6 +15,7 @@ Run: python -u app.py
 
 import sys
 import os
+import re
 import ctypes
 import threading
 import time
@@ -32,7 +33,7 @@ from voice_output import VoiceOutputManager
 from app_detector import get_active_window
 from backend_client import BackendClient
 from ui_elements import get_ui_elements, find_element_by_name
-from browser_bridge import start_bridge, get_browser_elements
+from browser_bridge import start_bridge, get_browser_elements, get_active_browser_page
 from memory import MemoryStore
 from agents.planner import PlannerAgent
 from agents.executor import ExecutorAgent
@@ -59,13 +60,19 @@ memory: MemoryStore = None
 # Session state
 current_steps = []
 current_targets = []
+current_recorded_coords: list[tuple | None] = []  # Per-step (x,y) fallback from recorder, parallel to current_targets
 current_step_index = 0
 current_app_name = ""
 current_task = ""
+current_routine_name = ""  # Set during replay; empty for normal guide flow
+current_routine_is_video = False  # True when replaying a video-learned routine (→ strict match)
 session_active = False
 guidance_running = False
 session_results = []
 pending_queries = []  # Queue of commands to run after current guidance finishes
+_web_fallback_used_this_session = False  # Only allow one Tavily fallback per guide session
+_routine_heal_used_this_session = False  # Only allow one heal attempt per replay session
+pending_rename_routine = ""  # Set when Halo asks "is this name good?" — next utterance resolves it
 STEP_DELAY = 6.0  # Fallback delay for steps without a target element
 NARRATION_DELAY = 3.0  # Narration-only steps (no target) use short fixed gap
 GATE_TIMEOUT = 45.0  # Max seconds to wait for user to act on a step
@@ -101,16 +108,129 @@ KNOWN_APPS = {
 }
 
 
+BROWSER_CHROME_KEYWORDS = (
+    "tab", "bookmark", "history", "downloads", "extension",
+    "address bar", "back button", "forward button", "reload",
+    "incognito", "private window", "new window", "close tab",
+    "open tab", "switch tab", "zoom in", "zoom out",
+    "brave shields", "brave rewards", "brave wallet",
+)
+
+BROWSER_APPS = {"Brave", "Chrome", "Firefox", "Edge"}
+
+
+def _page_name_from_title_url(title: str, url: str) -> str:
+    """Turn a page title + URL into a clean app-name.
+
+    Examples:
+      ('(12) Feed | LinkedIn', 'https://www.linkedin.com/feed') -> 'LinkedIn'
+      ('GitHub - halo', 'https://github.com/foo/halo') -> 'GitHub'
+      ('Figma - my design', 'https://figma.com/file/abc') -> 'Figma'
+    """
+    if not (title or url):
+        return ""
+
+    # Prefer domain-based detection — it's more reliable than parsing titles
+    import re as _re
+    host = ""
+    try:
+        m = _re.search(r"https?://([^/]+)", url or "")
+        if m:
+            host = m.group(1).lower()
+            # Strip www. and common subdomains for cleaner naming
+            host = _re.sub(r"^(www|m|app|web)\.", "", host)
+    except Exception:
+        pass
+
+    domain_map = {
+        "linkedin.com": "LinkedIn",
+        "github.com": "GitHub",
+        "gitlab.com": "GitLab",
+        "figma.com": "Figma",
+        "docs.google.com": "Google Docs",
+        "sheets.google.com": "Google Sheets",
+        "slides.google.com": "Google Slides",
+        "drive.google.com": "Google Drive",
+        "mail.google.com": "Gmail",
+        "calendar.google.com": "Google Calendar",
+        "youtube.com": "YouTube",
+        "twitter.com": "Twitter",
+        "x.com": "X",
+        "reddit.com": "Reddit",
+        "stackoverflow.com": "Stack Overflow",
+        "notion.so": "Notion",
+        "notion.site": "Notion",
+        "canva.com": "Canva",
+        "slack.com": "Slack",
+        "discord.com": "Discord",
+        "whatsapp.com": "WhatsApp",
+        "web.whatsapp.com": "WhatsApp",
+        "messenger.com": "Messenger",
+        "openai.com": "OpenAI",
+        "chat.openai.com": "ChatGPT",
+        "chatgpt.com": "ChatGPT",
+        "claude.ai": "Claude",
+        "anthropic.com": "Anthropic",
+        "airtable.com": "Airtable",
+        "trello.com": "Trello",
+        "asana.com": "Asana",
+        "linear.app": "Linear",
+        "jira.com": "Jira",
+        "atlassian.net": "Jira",
+        "confluence.com": "Confluence",
+    }
+    for domain, name in domain_map.items():
+        if domain in host:
+            return name
+
+    # Title-based fallback — strip common patterns
+    if title:
+        t = title.strip()
+        # Strip leading notification counts like "(12) "
+        t = _re.sub(r"^\(\d+\)\s*", "", t)
+        # Try splitting on " | " or " - " and taking the last piece
+        # (usually the app/site name)
+        for sep in (" | ", " — ", " - "):
+            if sep in t:
+                parts = [p.strip() for p in t.split(sep) if p.strip()]
+                if parts:
+                    # Prefer the shortest non-empty piece (usually the brand)
+                    return min(parts, key=len)
+        return t[:40]
+
+    # Host-only fallback — just the top-level name without TLD
+    if host:
+        parts = host.split(".")
+        if len(parts) >= 2:
+            return parts[-2].capitalize()
+
+    return ""
+
+
+def _wants_browser_chrome(text_lower: str) -> bool:
+    """True if the user's phrasing is clearly about the browser itself
+    (tabs, bookmarks, reload, etc.) rather than the page content."""
+    return any(kw in text_lower for kw in BROWSER_CHROME_KEYWORDS)
+
+
 def detect_app(text: str) -> str:
     """Detect which app to guide. Priority:
-    1. App name mentioned in voice command
-    2. Whatever app is currently on screen (foreground)
+    1. App name mentioned in voice command (word-boundary match, not substring)
+    2. If foreground is a browser AND extension reports a page AND the
+       command is NOT about browser chrome → use the page name
+    3. Whatever app is currently on screen (foreground)
     """
+    import re as _re
     text_lower = text.lower()
 
-    # 1. User said an app name explicitly
+    # 1. User said an app name explicitly — match as WHOLE WORDS.
+    # Substring matching used to catch "obs" inside "jobs", "word" inside
+    # any sentence about words, "edge" inside "edge case", etc. Word-boundary
+    # regex prevents those false positives.
     for keyword, app_name in KNOWN_APPS.items():
-        if keyword in text_lower:
+        # Escape the keyword for regex, wrap in \b boundaries
+        pattern = r"\b" + _re.escape(keyword) + r"\b"
+        if _re.search(pattern, text_lower):
             return app_name
 
     # 2. Whatever is in the foreground — get the process name directly.
@@ -169,7 +289,22 @@ def detect_app(text: str) -> str:
         "explorer.exe": "File Explorer",
     }
     if exe_lower in exe_map:
-        return exe_map[exe_lower]
+        foreground_app = exe_map[exe_lower]
+        # 2b. If foreground is a browser AND the user's command isn't about
+        # browser chrome, return the actual PAGE name from the extension.
+        if foreground_app in BROWSER_APPS and not _wants_browser_chrome(text_lower):
+            try:
+                page = get_active_browser_page()
+            except Exception:
+                page = None
+            if page:
+                page_name = _page_name_from_title_url(
+                    page.get("title", ""), page.get("url", "")
+                )
+                if page_name:
+                    print(f"[halo] browser page: {foreground_app} -> {page_name}", flush=True)
+                    return page_name
+        return foreground_app
 
     # Fallback: window title
     length = user32.GetWindowTextLengthW(hwnd)
@@ -197,20 +332,29 @@ def get_all_elements(app_name: str) -> list[dict]:
 #  CONTROL LOOP — orchestrates all 5 agents
 # ══════════════════════════════════════════════════════════════════════
 
-def process_command(transcript: str):
+def process_command(transcript: str, forced_app: str = ""):
     """
     Control loop flow:
       1. Parse intent via backend
       2. GUIDE  → Planner → loop(Executor → Critic) → Memory
       3. NAVIGATE → single Executor → Critic
       4. STOP/NEXT/RETRY → direct handlers
+
+    forced_app: when set (used by the queue processor), override the
+    auto-detected app name with this value. Prevents queued commands
+    from running against whatever window happens to be focused when
+    they're eventually processed.
     """
     global current_steps, current_step_index, current_targets
     global current_app_name, current_task, session_active, session_results, guidance_running
 
     # ── Step 1: Detect app & parse intent ─────────────────────────────
-    current_app_name = detect_app(transcript)
-    print(f"[halo] App: {current_app_name}", flush=True)
+    if forced_app:
+        current_app_name = forced_app
+        print(f"[halo] App: {current_app_name} (from queue snapshot)", flush=True)
+    else:
+        current_app_name = detect_app(transcript)
+        print(f"[halo] App: {current_app_name}", flush=True)
 
     parsed = backend.parse_command(transcript, current_app_name)
     intent = parsed.get("intent", "navigate")
@@ -274,8 +418,20 @@ def process_command(transcript: str):
 
     # ── Step 3: GUIDE — full Planner → Executor → Critic pipeline ────
     if intent == "guide":
+        global _web_fallback_used_this_session, current_routine_name, current_routine_is_video, current_recorded_coords
         current_task = target
         session_results = []
+        _web_fallback_used_this_session = False
+        current_routine_name = ""  # Clear — this is a guide, not a routine replay
+        current_routine_is_video = False  # Guide flows always use loose matching
+
+        # Empty target = parse-command couldn't extract a concrete task from
+        # the transcript (noise/garbled speech). Bail gracefully instead of
+        # running a hallucinated plan.
+        if not target or not target.strip():
+            print(f"[halo] guide intent with empty target — transcript was unclear, dropping", flush=True)
+            voice_output.speak("I didn't catch that. Can you say it again?")
+            return
 
         # Check cached template FIRST — skip UI scan + API entirely
         cached_template = memory.get_task_template(current_app_name, target)
@@ -284,6 +440,7 @@ def process_command(transcript: str):
             plan = planner.plan(current_app_name, target, [])
             current_steps = plan.get("steps", [])
             current_targets = plan.get("target_elements", [])
+            current_recorded_coords = []  # Guide flow has no recorded coords
             if current_steps:
                 first_step = current_steps[0]
                 voice_output.speak_and_wait(f"Okay, to {target}. First, {first_step}.")
@@ -309,10 +466,28 @@ def process_command(transcript: str):
             voice_output.speak(f"I can't find {current_app_name}. Make sure it's open.")
             return
 
-        # ── Agent 1: Planner ──────────────────────────────────────────
-        plan = planner.plan(current_app_name, target, ui_names)
+        # ── Agent 1: Planner — include browser URL + page title for context ──
+        # If the foreground is a browser, the extension bridge has been
+        # storing the current page's URL + title. Pass them so the LLM can
+        # give page-specific steps (e.g., "on LinkedIn /feed, click Me to
+        # open the dropdown" vs "on /settings, just click Privacy").
+        browser_url = ""
+        browser_title = ""
+        try:
+            page = get_active_browser_page()
+            if page:
+                browser_url = page.get("url", "")
+                browser_title = page.get("title", "")
+        except Exception:
+            pass
+
+        plan = planner.plan(
+            current_app_name, target, ui_names,
+            current_url=browser_url, page_title=browser_title,
+        )
         current_steps = plan.get("steps", [])
         current_targets = plan.get("target_elements", [])
+        current_recorded_coords = []  # Guide flow has no recorded coords
         source = plan.get("source", "api")
 
         # ── Agent 5: Search (fallback if Planner returned < 2 steps) ─
@@ -434,9 +609,21 @@ def finish_recording():
     else:
         # Conflict-check against ALL existing routines (recordings + tutorials)
         if save_routine_with_conflict_check(recording_name, app_name, steps):
+            # Refresh the GUI grid so the new card shows up immediately
+            try:
+                from gui.signals import get_bus
+                get_bus().routines_changed.emit()
+            except Exception:
+                pass
+            # Ask the user if the name is good — voice-first flow.
+            # Halo speaks the question; the next utterance is captured
+            # by `pending_rename_routine` in on_command. Only if the user
+            # actually says 'rename' / 'change' does the GUI dialog open.
+            global pending_rename_routine
+            pending_rename_routine = recording_name
             voice_output.speak(
-                f"Saved {recording_name} with {len(steps)} steps. "
-                f"You can now say 'do my {recording_name}' to replay it."
+                f"I saved {recording_name} with {len(steps)} steps. "
+                f"Is that name good, or do you want to rename it?"
             )
         # If False, save_routine_with_conflict_check already spoke and pending_routine_save is set
     recorder = None
@@ -674,8 +861,14 @@ def start_video_learning(routine_name: str):
 
 
 def _bring_app_to_foreground(app_name: str) -> bool:
-    """Find the target app's window and bring it to the foreground via Win32.
-    Returns True if found+activated, False otherwise."""
+    """Find the target app's window and bring it to the foreground.
+
+    IMPORTANT: only restore if the window is ACTUALLY minimized. Calling
+    ShowWindow(SW_RESTORE) on an already-maximized window unmaximizes it
+    (shrinks it to windowed mode), which looks like "minimizing" from the
+    user's perspective. We preserve the window's current size/state and
+    just raise its Z-order when needed.
+    """
     if not app_name:
         return False
     try:
@@ -684,7 +877,6 @@ def _bring_app_to_foreground(app_name: str) -> bool:
     except Exception:
         hwnd = None
     if not hwnd:
-        # Fall back: warn the user
         voice_output.speak(
             f"I can't find {app_name} open. Please open it first."
         )
@@ -693,12 +885,29 @@ def _bring_app_to_foreground(app_name: str) -> bool:
     try:
         import ctypes
         user32 = ctypes.windll.user32
-        SW_SHOW = 5
-        SW_RESTORE = 9
-        user32.ShowWindow(hwnd, SW_RESTORE)
+
+        # Check current window state — only restore if minimized
+        # IsIconic returns non-zero if the window is minimized
+        is_minimized = bool(user32.IsIconic(hwnd))
+        current_foreground = user32.GetForegroundWindow()
+
+        if is_minimized:
+            # Only restore minimized windows — preserves maximized state
+            SW_RESTORE = 9
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            print(f"[halo] Restored minimized '{app_name}'", flush=True)
+
+        # Already focused? Skip the expensive SetForegroundWindow dance.
+        if current_foreground == hwnd and not is_minimized:
+            print(f"[halo] '{app_name}' already foreground — no change needed", flush=True)
+            return True
+
+        # Activate — uses a small trick to bypass Windows' focus-stealing protection
         user32.SetForegroundWindow(hwnd)
         user32.BringWindowToTop(hwnd)
-        time.sleep(0.4)  # let the window settle before scanning
+
+        # Short settle for the scan to see fresh UIA data
+        time.sleep(0.3)
         print(f"[halo] Brought '{app_name}' (hwnd={hwnd}) to foreground", flush=True)
         return True
     except Exception as e:
@@ -709,7 +918,8 @@ def _bring_app_to_foreground(app_name: str) -> bool:
 def run_routine(name: str):
     """Replay a saved routine, feeding its steps through the existing gated loop."""
     global current_steps, current_targets, current_step_index, current_task
-    global current_app_name, session_results, guidance_running
+    global current_app_name, current_routine_name, current_routine_is_video
+    global session_results, guidance_running
 
     routine = memory.get_routine(name)
     if not routine:
@@ -744,8 +954,32 @@ def run_routine(name: str):
 
     current_steps = [_step_text(s) for s in routine_steps]
     current_targets = [s.get("label", "") for s in routine_steps]
+    # Recorded (x,y) per step — used as fallback when UIA re-scan misses
+    # the label on replay. The recorder captured what the user actually
+    # clicked, so these coordinates are ground truth.
+    global current_recorded_coords
+    current_recorded_coords = []
+    for s in routine_steps:
+        if isinstance(s, dict):
+            sx, sy = s.get("x", 0), s.get("y", 0)
+            current_recorded_coords.append((sx, sy) if (sx or sy) else None)
+        else:
+            current_recorded_coords.append(None)
     current_step_index = 0
+    current_routine_name = name
+    # Detect video-learned routines by checking if any step has source="video".
+    # Video routines use STRICT element matching (whole-word + LLM fallback)
+    # because the narrator said specific words and we must not fuzzy-match.
+    # Recorded routines use loose matching since the user's own click was
+    # what defined the target.
+    current_routine_is_video = any(
+        (s.get("source") == "video") for s in routine_steps if isinstance(s, dict)
+    )
+    if current_routine_is_video:
+        print(f"[halo] routine '{name}' is video-learned → using STRICT element matching", flush=True)
     session_results = []
+    globals()["_web_fallback_used_this_session"] = False
+    globals()["_routine_heal_used_this_session"] = False
 
     memory.mark_routine_replayed(name)
     print(f"[halo] Replaying routine '{name}' — {len(current_steps)} steps", flush=True)
@@ -773,18 +1007,36 @@ def run_step_with_critic(step_idx: int):
 
     step_text = current_steps[step_idx]
     target_name = current_targets[step_idx] if step_idx < len(current_targets) else ""
+    # Recorded fallback coords (only populated for replay of recorded routines)
+    recorded_xy = None
+    if step_idx < len(current_recorded_coords):
+        recorded_xy = current_recorded_coords[step_idx]
 
     print(f"[halo] Step {step_idx + 1}/{len(current_steps)}: {step_text}", flush=True)
 
-    # Get fresh elements for this step
+    # Get fresh elements for this step. Desktop apps like Word/Excel often
+    # return a tiny (~10-20 element) broken scan right after they regain
+    # focus — the UI Automation tree isn't populated yet. If the first scan
+    # looks suspiciously small, wait and retry. Threshold is 30 because
+    # panes like File → Options legitimately have ~40-60 elements.
     all_elements = get_all_elements(current_app_name)
+    desktop_apps = {"Word", "Excel", "PowerPoint", "Outlook", "Visual Studio Code", "Photoshop", "Figma", "Blender"}
+    if (current_app_name in desktop_apps
+        and len(all_elements) < 30
+        and not get_active_browser_page()):  # don't double-wait for browser pages
+        print(f"[halo] UI scan looks broken ({len(all_elements)} elements) — waiting and retrying", flush=True)
+        time.sleep(0.8)
+        all_elements = get_all_elements(current_app_name)
+        print(f"[halo] retry scan: {len(all_elements)} elements", flush=True)
 
     # ── Agent 2: Executor ───────────────────────────────────────────
     if not guidance_running:
         return
 
     exec_result = executor.execute(
-        step_idx, step_text, target_name, current_app_name, all_elements
+        step_idx, step_text, target_name, current_app_name, all_elements,
+        strict_match=current_routine_is_video,
+        recorded_xy=recorded_xy,
     )
 
     if not guidance_running:
@@ -812,8 +1064,26 @@ def run_step_with_critic(step_idx: int):
             else:
                 gating_radius = None  # use watcher's default
 
+            # Detect text-input steps — steps that ask the user to TYPE rather
+            # than click. These can't be gated on mouse clicks, so the watcher
+            # listens for keystrokes instead.
+            step_lower = (step_text or "").lower().strip()
+            is_text_input_step = bool(
+                step_lower.startswith("type ")
+                or step_lower.startswith("enter ")
+                or step_lower.startswith("write ")
+                or step_lower.startswith("input ")
+                or step_lower.startswith("paste ")
+                or "type your" in step_lower
+                or "enter your" in step_lower
+                or "write your" in step_lower
+            )
+            if is_text_input_step:
+                print(f"[halo] text-input step detected — will advance on typing", flush=True)
+
             def _gated_next(idx=step_idx, tname=target_name, txy=target_xy,
-                             snap=pre_snap, radius=gating_radius):
+                             snap=pre_snap, radius=gating_radius,
+                             is_text=is_text_input_step):
                 # Narration-only step → short fixed delay, nothing to gate on
                 if not tname or not txy or txy == (0, 0):
                     time.sleep(NARRATION_DELAY)
@@ -823,7 +1093,8 @@ def run_step_with_critic(step_idx: int):
 
                 # Action-gated: wait until we see the user did it
                 if step_watcher and step_watcher.wait_for_step_complete(
-                    tname, txy, snap, timeout=GATE_TIMEOUT, click_radius=radius
+                    tname, txy, snap, timeout=GATE_TIMEOUT,
+                    click_radius=radius, is_text_input=is_text,
                 ):
                     if guidance_running:
                         time.sleep(0.4)
@@ -832,7 +1103,8 @@ def run_step_with_critic(step_idx: int):
                     if guidance_running:
                         voice_output.speak("Take your time. Say skip if you want to move on.")
                         if step_watcher and step_watcher.wait_for_step_complete(
-                            tname, txy, snap, timeout=GATE_TIMEOUT, click_radius=radius
+                            tname, txy, snap, timeout=GATE_TIMEOUT,
+                            click_radius=radius, is_text_input=is_text,
                         ):
                             if guidance_running:
                                 time.sleep(0.4)
@@ -855,7 +1127,11 @@ def run_step_with_critic(step_idx: int):
 
     # Retry with fresh scan
     all_elements = get_all_elements(current_app_name)
-    exec_result = executor.execute(step_idx, step_text, target_name, current_app_name, all_elements)
+    exec_result = executor.execute(
+        step_idx, step_text, target_name, current_app_name, all_elements,
+        strict_match=current_routine_is_video,
+        recorded_xy=recorded_xy,
+    )
 
     if not guidance_running:
         return
@@ -863,6 +1139,32 @@ def run_step_with_critic(step_idx: int):
     if critic_agent.validate(exec_result)["pass"]:
         session_results.append({"step": step_idx, "pass": True})
     else:
+        # Still not found after retry. Before giving up, try a Tavily-backed
+        # web search → feed docs into a fresh planner call → replace the
+        # plan with fresh steps. Only fires once per session to avoid loops.
+        #
+        # IMPORTANT: NEVER run the Tavily heal on routine replays. Routines
+        # are user-recorded workflows — if an element's not found, it's a
+        # UIA scan issue or the user is on a different screen, NOT something
+        # to be "fixed" with generic docs. Tavily heals corrupt routines.
+        global _web_fallback_used_this_session, _routine_heal_used_this_session
+        is_routine_replay = bool(current_routine_name)
+        if is_routine_replay:
+            print(f"[halo] routine replay: skipping Tavily heal (routines are user-recorded, not LLM-planned)", flush=True)
+        if not is_routine_replay and not globals().get("_web_fallback_used_this_session", False) and guidance_running:
+            _web_fallback_used_this_session = True
+            replanned = _try_web_fallback_replan(
+                current_app_name, current_task, target_name
+            )
+            if replanned and guidance_running:
+                print(f"[halo] web fallback produced {len(replanned['steps'])} new steps — replacing plan", flush=True)
+                current_steps[:] = replanned["steps"]
+                current_targets[:] = replanned["target_elements"]
+                voice_output.speak("Let me try a different path.")
+                # Restart from the CURRENT step_idx against the new plan
+                run_step_with_critic(step_idx)
+                return
+
         # Failed — tell user clearly
         print(f"[halo] '{target_name}' still not found.", flush=True)
         overlay.show_step(f"Couldn't find {target_name} — try clicking it manually", 300, 200)
@@ -876,6 +1178,102 @@ def run_step_with_critic(step_idx: int):
 
     if guidance_running:
         threading.Timer(STEP_DELAY, lambda idx=step_idx: run_step_with_critic(idx + 1)).start()
+
+
+def _try_web_fallback_replan(app_name: str, task: str, missing_target: str) -> "dict | None":
+    """Use Tavily to fetch fresh docs for the user's task, then re-run the
+    planner with that context to generate a new step plan.
+
+    Returns {'steps': [...], 'target_elements': [...]} on success, None on failure.
+    Called at most once per session from the retry path of run_step_with_critic.
+    """
+    try:
+        query = f"how to {task} in {app_name}"
+        print(f"[halo] web fallback: searching for '{query}'", flush=True)
+        voice_output.speak("Checking the docs.")
+
+        # Scope the search to the app's likely docs domain if we can
+        include_domains = _docs_domains_for(app_name)
+        result = backend.search_web(query, max_results=3, include_domains=include_domains)
+        if not isinstance(result, dict):
+            return None
+
+        sources = result.get("sources", []) or []
+        answer = (result.get("answer") or "").strip()
+        if not sources and not answer:
+            print("[halo] web fallback: no results", flush=True)
+            return None
+
+        # Build a compact context block
+        ctx_parts = []
+        if answer:
+            ctx_parts.append(f"SUMMARY: {answer}")
+        for s in sources[:3]:
+            title = (s.get("title") or "").strip()
+            content = (s.get("content") or "").strip().replace("\n", " ")
+            if content:
+                ctx_parts.append(f"[{title}] {content[:800]}")
+        web_context = "\n\n".join(ctx_parts)[:3500]
+
+        if not web_context:
+            return None
+
+        # Re-plan with the fresh docs + current browser context
+        browser_url = ""
+        browser_title = ""
+        try:
+            page = get_active_browser_page()
+            if page:
+                browser_url = page.get("url", "")
+                browser_title = page.get("title", "")
+        except Exception:
+            pass
+
+        # Re-scan UI to get current elements (may have changed since initial scan)
+        fresh = get_all_elements(app_name)
+        ui_names = [e.get("label", "") for e in fresh[:100] if e.get("label")]
+
+        plan = planner.plan(
+            app_name, task, ui_names,
+            current_url=browser_url, page_title=browser_title,
+            web_context=web_context,
+        )
+        steps = plan.get("steps", [])
+        targets = plan.get("target_elements", [])
+        if not steps:
+            return None
+        return {"steps": steps, "target_elements": targets}
+    except Exception as e:
+        print(f"[halo] web fallback error: {e}", flush=True)
+        return None
+
+
+def _docs_domains_for(app_name: str) -> list:
+    """Return relevant docs domains to restrict the Tavily search to.
+    Empty list = unrestricted search."""
+    name = (app_name or "").lower()
+    mapping = {
+        "word": ["support.microsoft.com", "learn.microsoft.com"],
+        "excel": ["support.microsoft.com", "learn.microsoft.com"],
+        "powerpoint": ["support.microsoft.com"],
+        "linkedin": ["linkedin.com"],
+        "github": ["docs.github.com", "github.com"],
+        "figma": ["help.figma.com", "figma.com"],
+        "notion": ["notion.so", "notion.com"],
+        "gmail": ["support.google.com"],
+        "google docs": ["support.google.com"],
+        "google sheets": ["support.google.com"],
+        "youtube": ["support.google.com"],
+        "slack": ["slack.com"],
+        "discord": ["support.discord.com"],
+        "visual studio code": ["code.visualstudio.com"],
+        "chatgpt": ["help.openai.com"],
+        "claude": ["support.anthropic.com", "docs.anthropic.com"],
+    }
+    for key, domains in mapping.items():
+        if key in name:
+            return domains
+    return []  # unrestricted
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -898,12 +1296,26 @@ def finish_session(success: bool):
     passed = sum(1 for r in session_results if r.get("pass"))
     print(f"[halo] Session: {passed}/{len(session_results)} steps passed", flush=True)
 
-    # Process queued commands
+    # Process queued commands — preserve the app snapshot from when the
+    # command was queued, so it runs against the same app the user was
+    # talking to (not whatever window happens to be focused now).
     if pending_queries:
-        next_cmd = pending_queries.pop(0)
-        print(f"[halo] Processing queued: '{next_cmd}'", flush=True)
+        queued_item = pending_queries.pop(0)
+        if isinstance(queued_item, dict):
+            queued_text = queued_item.get("text", "")
+            queued_app = queued_item.get("app_name", "")
+        else:
+            # Back-compat for any raw-string entries left in the queue
+            queued_text = str(queued_item)
+            queued_app = ""
+        print(f"[halo] Processing queued: '{queued_text}' (app: {queued_app or 'auto-detect'})", flush=True)
         voice_output.speak_and_wait("Now handling your next request.")
-        threading.Thread(target=process_command, args=(next_cmd,), daemon=True).start()
+        threading.Thread(
+            target=process_command,
+            args=(queued_text,),
+            kwargs={"forced_app": queued_app},
+            daemon=True,
+        ).start()
 
 
 def stop_session():
@@ -946,22 +1358,55 @@ def stop_session():
     print("[halo] Guidance stopped. Session still active.", flush=True)
 
 
+def start_session_from_gui():
+    """Flip Halo into an active session without needing the wake word.
+    Called by the GUI Start button — equivalent to saying 'Halo'."""
+    global session_active
+    if not session_active:
+        session_active = True
+        if voice_input is not None:
+            voice_input.session_active = True
+        if voice_output is not None:
+            try: voice_output.speak("Yes, how can I help?")
+            except Exception as e:
+                print(f"[halo] start_session speak failed: {e}", flush=True)
+        print("[halo] Session activated via GUI Start button", flush=True)
+    try:
+        from gui.signals import get_bus
+        get_bus().status_changed.emit("● Active — speak any command")
+    except Exception:
+        pass
+
+
 def shutdown_session():
     """Fully shut down — requires 'Halo' again to restart."""
     global session_active, guidance_running, current_steps, current_step_index
     guidance_running = False
     session_active = False
-    voice_input.session_active = False
-    executor.cancel()
+    if voice_input is not None:
+        voice_input.session_active = False
+    if executor is not None:
+        executor.cancel()
     if video_learner:
         video_learner.cancel()
-    voice_output.stop()
+    if voice_output is not None:
+        voice_output.stop()
     current_steps = []
     current_step_index = 0
-    overlay.hide_cursor()
-    memory.distill_session()
-    voice_output.speak("Goodbye! Say Halo when you need me again.")
+    if overlay is not None:
+        overlay.hide_cursor()
+    if memory is not None:
+        try: memory.distill_session()
+        except Exception: pass
+    if voice_output is not None:
+        try: voice_output.speak("Goodbye! Say Halo when you need me again.")
+        except Exception: pass
     print("[halo] Session fully closed.", flush=True)
+    try:
+        from gui.signals import get_bus
+        get_bus().status_changed.emit("○ Say 'Halo' to start")
+    except Exception:
+        pass
 
 
 def advance_step():
@@ -975,7 +1420,57 @@ def advance_step():
 
 def on_command(transcript: str):
     global session_active, guidance_running, current_steps, current_step_index
+    global pending_rename_routine
     clean = transcript.strip().lower().rstrip(".").strip()
+
+    # ── PENDING RENAME PROMPT ─────────────────────────────────────────
+    # Halo just asked "is this name good or rename?". Next utterance
+    # decides: keep / rename / (anything else → clear the pending flag
+    # and treat the utterance as a new command so the user isn't stuck).
+    if pending_rename_routine:
+        routine_name = pending_rename_routine
+        _keep_words = (
+            "keep", "yes", "yeah", "yep", "fine", "ok", "okay",
+            "sure", "sounds good", "perfect", "leave it", "no change",
+            "good name", "that's good", "thats good", "thats fine",
+            "that's fine",
+        )
+        _rename_words = (
+            "rename", "change it", "change name", "change the name",
+            "new name", "different name", "update name", "not good",
+            "change this",
+        )
+        import re as _re_rn
+        is_rename = any(_re_rn.search(rf"\b{w}\b", clean) for w in _rename_words)
+        is_keep = (
+            any(_re_rn.search(rf"\b{w}\b", clean) for w in _keep_words)
+            and not is_rename
+        )
+        print(f"[halo] pending rename: keep={is_keep} rename={is_rename} utt='{clean}'", flush=True)
+        if is_rename:
+            pending_rename_routine = ""
+            voice_output.speak("Okay, what should I call it?")
+            try:
+                from gui.signals import get_bus
+                get_bus().ask_rename_routine.emit(routine_name)
+            except Exception:
+                pass
+            return
+        if is_keep:
+            pending_rename_routine = ""
+            voice_output.speak(
+                f"Great. You can say 'do my {routine_name}' to replay it."
+            )
+            return
+        # Neither keep nor rename. Give up on the prompt — the user is
+        # issuing a new command. Clear the flag and fall through so the
+        # normal router handles it. Don't strand them in rename-limbo.
+        print(
+            f"[halo] pending rename cleared — treating '{clean}' as a new command",
+            flush=True,
+        )
+        pending_rename_routine = ""
+        # fall through to normal routing
 
     # ── PENDING ROUTINE-SAVE CONFLICT — check first ────────────────────
     # If we just told the user "you already have a routine called X",
@@ -1087,13 +1582,16 @@ def on_command(transcript: str):
     # and X fuzzy-matches a saved routine, trigger replay immediately
     # without waiting for the LLM. The LLM is unreliable for replay parsing
     # because routine names are often weird (whisper mishears them).
+    # Whisper commonly mishears "do my X" as "to my X" — accept both.
+    # "to" alone is too generic, but "to my" is unambiguous as a routine cue.
     replay_re = re.compile(
-        r"\b(?:do|run|play|start|execute|launch)\s+(?:my\s+)?(.+?)(?:\s+routine|\s+workflow|\?|\.|$)",
+        r"\b(?:do|run|play|start|execute|launch|to)\s+my\s+(.+?)(?:\s+routine|\s+workflow|\?|\.|$)"
+        r"|\b(?:do|run|play|start|execute|launch)\s+(.+?)(?:\s+routine|\s+workflow|\?|\.|$)",
         re.IGNORECASE,
     )
     rm = replay_re.search(clean)
     if rm and not guidance_running and (not recorder or not recorder.is_recording()):
-        candidate = rm.group(1).strip().rstrip(".,?!")
+        candidate = (rm.group(1) or rm.group(2) or "").strip().rstrip(".,?!")
         if candidate and len(candidate) >= 2:
             try:
                 routine = memory.get_routine(candidate)
@@ -1187,8 +1685,11 @@ def on_command(transcript: str):
                 time.sleep(0.3)
                 threading.Thread(target=process_command, args=(text,), daemon=True).start()
             else:
-                pending_queries.append(text)
-                print(f"[halo] Queued: '{text}'", flush=True)
+                # Capture the app that was active when the user spoke so
+                # the queued command doesn't run against whatever app is
+                # focused when the queue is processed later.
+                pending_queries.append({"text": text, "app_name": current_app_name})
+                print(f"[halo] Queued: '{text}' (app snapshot: {current_app_name})", flush=True)
                 voice_output.speak("Got it, I'll do that next.")
 
         threading.Thread(target=_classify_and_route, daemon=True).start()
@@ -1197,6 +1698,11 @@ def on_command(transcript: str):
     if not session_active:
         session_active = True
         print("[halo] Session started.", flush=True)
+        try:
+            from gui.signals import get_bus
+            get_bus().status_changed.emit("● Active — speak any command")
+        except Exception:
+            pass
     threading.Thread(target=process_command, args=(transcript,), daemon=True).start()
 
 
@@ -1295,6 +1801,20 @@ def _detect_foreground_app_name() -> str:
     return ""
 
 
+def _sync_push_all(sync_client):
+    """Called on any routine change — pushes the changed routine to cloud.
+    The memory change hook doesn't tell us WHICH routine changed, so we
+    do a simple 'push most recent' strategy. Good enough for v1."""
+    try:
+        routines = memory.list_routines_full() if memory else []
+        if routines:
+            # Push the most recently updated one (heuristic)
+            latest = max(routines, key=lambda r: r.get("created_at", 0) or 0)
+            sync_client.push(latest)
+    except Exception as e:
+        print(f"[sync] push hook error: {e}", flush=True)
+
+
 # ══════════════════════════════════════════════════════════════════════
 #  MAIN — Initialize all agents and start
 # ══════════════════════════════════════════════════════════════════════
@@ -1340,6 +1860,7 @@ def main():
     voice_input = VoiceInputManager(
         on_command=on_command,
         prompt_provider=build_whisper_prompt,
+        backend=backend,
     )
     voice_input.start()
 
@@ -1353,16 +1874,71 @@ def main():
 
     print(f"[halo] Ready in {time.time()-_boot:.1f}s. Say 'Halo'.", flush=True)
 
+    # ── GUI ────────────────────────────────────────────────────────
+    # The PySide6 control panel runs as the main-thread event loop.
+    # All existing subsystems (voice, overlay, browser bridge, hooks)
+    # run on daemon threads and keep working under QApplication.exec().
     try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        print("\n[halo] Shutting down...", flush=True)
-        voice_input.stop()
-        memory.distill_session()
-        shutdown_hook()
-        if overlay:
-            overlay.quit()
+        from PySide6.QtWidgets import QApplication
+        from gui.main_window import HaloMainWindow
+        from gui.auth.auth_window import AuthWindow
+        from auth import AuthClient
+        from sync import RoutineSync
+
+        qt_app = QApplication.instance() or QApplication(sys.argv)
+
+        # Auth gate — try to restore a cached session first
+        auth_client = AuthClient(backend_url=backend.base_url if backend else "http://localhost:3000")
+        has_session = auth_client.load_session()
+
+        if has_session:
+            print(f"[halo] Signed in as {auth_client.email}", flush=True)
+            # Start sync
+            sync_client = RoutineSync(auth_client, memory)
+            threading.Thread(target=sync_client.pull_on_launch, daemon=True).start()
+            # Wire sync into memory changes
+            memory.on_routine_changed(lambda: _sync_push_all(sync_client))
+            # Go straight to main window
+            window = HaloMainWindow(auth_client=auth_client, sync_client=sync_client)
+            window.show()
+        else:
+            # Show auth window, then main window on success
+            auth_window = AuthWindow(auth_client)
+
+            def _on_signed_in(user: dict):
+                print(f"[halo] Signed in as {user.get('email', '?')}", flush=True)
+                auth_window.close()
+                sync_client = RoutineSync(auth_client, memory)
+                threading.Thread(target=sync_client.pull_on_launch, daemon=True).start()
+                memory.on_routine_changed(lambda: _sync_push_all(sync_client))
+                main_window = HaloMainWindow(auth_client=auth_client, sync_client=sync_client)
+                main_window.show()
+
+            auth_window.signed_in.connect(_on_signed_in)
+            auth_window.show()
+
+        exit_code = qt_app.exec()
+    except Exception as e:
+        print(f"[halo] GUI failed to launch: {e}", flush=True)
+        # Fall back to headless loop so voice still works
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+        exit_code = 0
+
+    print("\n[halo] Shutting down...", flush=True)
+    try: voice_input.stop()
+    except Exception: pass
+    try: memory.distill_session()
+    except Exception: pass
+    try: shutdown_hook()
+    except Exception: pass
+    if overlay:
+        try: overlay.quit()
+        except Exception: pass
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":
