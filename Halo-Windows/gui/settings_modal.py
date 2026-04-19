@@ -214,17 +214,18 @@ class _AccountPage(QWidget):
         )
         signout_btn.clicked.connect(self._sign_out)
 
-        delete_btn = QPushButton("Delete account")
-        delete_btn.setMinimumHeight(38)
-        delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        delete_btn.setStyleSheet(
-            "QPushButton { background: transparent; border: none; color: #7A7268; "
-            "font-size: 13px; }"
-            "QPushButton:hover { color: #DC2626; }"
+        wipe_btn = QPushButton("Delete all my data")
+        wipe_btn.setMinimumHeight(38)
+        wipe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        wipe_btn.setStyleSheet(
+            "QPushButton { background: transparent; border: 1px solid #DC2626; "
+            "color: #DC2626; border-radius: 10px; padding: 8px 20px; font-size: 13px; }"
+            "QPushButton:hover { background: #DC2626; color: white; }"
         )
+        wipe_btn.clicked.connect(self._wipe_data)
 
         footer.addWidget(signout_btn)
-        footer.addWidget(delete_btn)
+        footer.addWidget(wipe_btn)
         footer.addStretch(1)
 
         save_btn = QPushButton("Save")
@@ -244,9 +245,36 @@ class _AccountPage(QWidget):
         if self._auth:
             self._auth.sign_out()
         # Close the whole app — re-launch shows the auth window
-        import sys
         from PySide6.QtWidgets import QApplication
         QApplication.instance().quit()
+
+    def _wipe_data(self):
+        """Nuke all local + cloud routines and learned data."""
+        reply = QMessageBox.warning(
+            self,
+            "Delete all my data?",
+            "This will permanently delete all your routines and learned data, "
+            "both on this device and in the cloud. This can't be undone.\n\n"
+            "Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from gui.main_window import get_app_module
+            app = get_app_module()
+            if app is not None and hasattr(app, "wipe_all_data"):
+                app.wipe_all_data()
+        except Exception as e:
+            print(f"[settings] wipe failed: {e}", flush=True)
+            QMessageBox.warning(self, "Couldn't wipe data", str(e))
+            return
+        QMessageBox.information(
+            self,
+            "Done",
+            "All your routines and learned data have been deleted.",
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────

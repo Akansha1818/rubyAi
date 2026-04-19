@@ -120,6 +120,22 @@ class BackendClient:
             "app_name": app_name,
         })
 
+    def describe_elements(self, screenshot_base64: str, steps: list, app_name: str = "") -> dict:
+        """POST /api/describe-elements — ONE vision call returns rich
+        descriptions for ALL steps at once. Used for browser apps where
+        DOM labels are unreliable — the client then re-matches each
+        description against the live DOM scan.
+
+        Returns {descriptions: list[str]} — same length as `steps`, in order.
+        Never raises — on error returns empty strings per step so caller
+        can fall back to plain DOM matching.
+        """
+        return self._post("/api/describe-elements", {
+            "screenshot_base64": screenshot_base64,
+            "steps": steps[:8],  # backend cap
+            "app_name": app_name,
+        })
+
     def transcribe_audio(self, audio_base64: str, fmt: str = "wav",
                          prompt: str = "", language: str = "en",
                          timeout: float = 30.0) -> dict:

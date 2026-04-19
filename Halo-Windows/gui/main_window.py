@@ -36,15 +36,18 @@ def get_app_module():
         return None
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QBrush, QAction
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
     QStackedWidget, QFrame, QScrollArea, QLineEdit, QMessageBox, QSizePolicy,
+    QSystemTrayIcon, QMenu, QApplication,
 )
 
 from gui.theme import get_qss, current_palette
 from gui.signals import get_bus
 from gui.routine_card import RoutineRow
 from gui.name_dialog import NameDialog
+from gui.learn_tab import LearnTab
 from gui.settings_page import SettingsPage
 from gui.settings_modal import SettingsModal
 from gui.dialogs.browser_ext_dialog import open_store
@@ -533,6 +536,72 @@ class _HelpTab(QScrollArea):
 # Main window
 # ─────────────────────────────────────────────────────────────────────
 
+def _force_tray_icon_visible_windows():
+    """Mark Halo's tray icon as always-visible in the Windows notification area.
+
+    Windows 11 tucks new tray icons behind the ^ up-arrow by default. Apps
+    can promote their own icon by writing HKCU\\Control Panel\\NotifyIconSettings\\<id>
+    with IsPromoted=1. The key is scoped to the user, so no admin rights
+    needed. A stable hash of the executable path is used as the subkey so
+    Windows recognizes Halo across launches.
+
+    No-op on non-Windows platforms.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+        import hashlib
+    except ImportError:
+        return
+
+    # Windows keys this setting by the hash of the executable path.
+    exe_path = sys.executable or ""
+    if not exe_path:
+        return
+    # Use the same hashing Windows uses (SHA-256 of the lowercase path → hex)
+    path_hash = hashlib.sha256(exe_path.lower().encode("utf-16-le")).hexdigest()
+
+    base = r"Control Panel\NotifyIconSettings"
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, base, 0,
+            winreg.KEY_READ | winreg.KEY_WRITE
+        ) as root:
+            # Iterate subkeys and find ours (or create one). Windows itself
+            # creates subkeys indexed 0, 1, 2, ... for each tracked app.
+            subkey_name = None
+            i = 0
+            while True:
+                try:
+                    name = winreg.EnumKey(root, i)
+                except OSError:
+                    break
+                try:
+                    with winreg.OpenKey(root, name) as k:
+                        val, _ = winreg.QueryValueEx(k, "ExecutablePath")
+                        if isinstance(val, str) and val.lower() == exe_path.lower():
+                            subkey_name = name
+                            break
+                except (OSError, FileNotFoundError):
+                    pass
+                i += 1
+
+            if subkey_name is None:
+                # Create a fresh numbered subkey for Halo
+                subkey_name = str(i)
+                with winreg.CreateKey(root, subkey_name) as k:
+                    winreg.SetValueEx(k, "ExecutablePath", 0, winreg.REG_SZ, exe_path)
+                    winreg.SetValueEx(k, "IconGuid", 0, winreg.REG_SZ, "{" + path_hash[:8] + "-0000-0000-0000-000000000000}")
+
+            # Promote to always-visible
+            with winreg.OpenKey(root, subkey_name, 0, winreg.KEY_WRITE) as k:
+                winreg.SetValueEx(k, "IsPromoted", 0, winreg.REG_DWORD, 1)
+        print("[gui] tray icon promoted — should show in visible taskbar", flush=True)
+    except OSError as e:
+        print(f"[gui] registry write for tray promotion failed: {e}", flush=True)
+
+
 def _load_inter_font():
     """Load bundled Inter font so the UI matches Wispr Flow's typography."""
     import os
@@ -608,14 +677,17 @@ class HaloMainWindow(QMainWindow):
 
         self._nav_home = _NavItem("Home")
         self._nav_rout = _NavItem("Routines")
+        self._nav_learn = _NavItem("Learn")
         self._nav_set = _NavItem("Settings")
         self._nav_help = _NavItem("Help")
         self._nav_home.clicked.connect(lambda: self._switch_tab(0))
         self._nav_rout.clicked.connect(lambda: self._switch_tab(1))
+        self._nav_learn.clicked.connect(lambda: self._switch_tab(2))
         self._nav_set.clicked.connect(self._open_settings_modal)
         self._nav_help.clicked.connect(lambda: self._switch_tab(3))
         side_layout.addWidget(self._nav_home)
         side_layout.addWidget(self._nav_rout)
+        side_layout.addWidget(self._nav_learn)
         side_layout.addWidget(self._nav_set)
         side_layout.addWidget(self._nav_help)
 
@@ -655,10 +727,11 @@ class HaloMainWindow(QMainWindow):
         root_layout.addWidget(sidebar)
 
         # ── Content stack ────────────────────────────────────────────
+        # Indices: 0=Home, 1=Routines, 2=Learn, 3=Help (Settings is a modal)
         self._stack = QStackedWidget()
         self._stack.addWidget(_HomeTab())
         self._stack.addWidget(_RoutinesTab())
-        self._stack.addWidget(SettingsPage())
+        self._stack.addWidget(LearnTab())
         self._stack.addWidget(_HelpTab())
         root_layout.addWidget(self._stack, 1)
 
@@ -666,6 +739,111 @@ class HaloMainWindow(QMainWindow):
 
         # Hook the rename prompt signal (fired post-recording / post-video)
         get_bus().ask_rename_routine.connect(self._prompt_rename)
+
+        # System tray icon — stays in taskbar notification area so the
+        # user can reopen Halo after closing the window.
+        self._setup_tray()
+
+    # ── System tray ────────────────────────────────────────────────
+
+    def _make_tray_icon(self) -> QIcon:
+        """Generate a simple purple-circle tray icon at runtime.
+        No image file needed — drawn with QPainter."""
+        size = 32
+        pm = QPixmap(size, size)
+        pm.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QBrush(QColor("#7C3AED")))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(4, 4, size - 8, size - 8)
+        # Inner ring (hollow look)
+        painter.setBrush(QBrush(QColor("#FFFFFF")))
+        painter.drawEllipse(12, 12, size - 24, size - 24)
+        painter.end()
+        return QIcon(pm)
+
+    def _setup_tray(self):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            print("[gui] system tray not available on this OS", flush=True)
+            self._tray = None
+            return
+
+        # Force the tray icon to always show (not hidden behind the ^ arrow)
+        # on Windows 11 by writing to HKCU\Control Panel\NotifyIconSettings.
+        # Runs once per install — Windows remembers the setting after.
+        try:
+            _force_tray_icon_visible_windows()
+        except Exception as e:
+            print(f"[gui] could not promote tray icon: {e}", flush=True)
+
+        # Parent the tray to QApplication, not the window — if the window
+        # is hidden, a window-parented tray can get orphaned on some Qt builds.
+        app = QApplication.instance()
+        self._tray = QSystemTrayIcon(self._make_tray_icon(), app)
+        self._tray.setToolTip("Say \"Halo\" to start the app")
+        print("[gui] tray icon created — check the ^ up-arrow in your taskbar", flush=True)
+
+        menu = QMenu()
+
+        open_action = QAction("Open Halo", self)
+        open_action.triggered.connect(self._show_from_tray)
+        menu.addAction(open_action)
+
+        menu.addSeparator()
+
+        start_action = QAction("Start listening", self)
+        start_action.triggered.connect(self._start_listening)
+        menu.addAction(start_action)
+
+        stop_action = QAction("Stop listening", self)
+        stop_action.triggered.connect(self._stop_listening)
+        menu.addAction(stop_action)
+
+        menu.addSeparator()
+
+        quit_action = QAction("Quit Halo", self)
+        quit_action.triggered.connect(self._quit_from_tray)
+        menu.addAction(quit_action)
+
+        self._tray.setContextMenu(menu)
+        self._tray.activated.connect(self._on_tray_activated)
+        self._tray.show()
+
+    def _on_tray_activated(self, reason):
+        # Left-click / double-click shows the window
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
+                      QSystemTrayIcon.ActivationReason.DoubleClick):
+            self._show_from_tray()
+
+    def _show_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_from_tray(self):
+        """Real quit — overrides the close-to-tray behavior."""
+        self._allow_close = True
+        if self._tray is not None:
+            self._tray.hide()
+        QApplication.instance().quit()
+
+    def closeEvent(self, event):
+        """Minimize to tray instead of quitting — unless user picked Quit from menu."""
+        if getattr(self, "_allow_close", False) or self._tray is None:
+            event.accept()
+            return
+        event.ignore()
+        self.hide()
+        try:
+            self._tray.showMessage(
+                "Halo",
+                "Halo is still running. Click the tray icon to reopen.",
+                QSystemTrayIcon.MessageIcon.Information,
+                2500,
+            )
+        except Exception:
+            pass
 
     # ── Theme ──────────────────────────────────────────────────────
 
@@ -680,9 +858,17 @@ class HaloMainWindow(QMainWindow):
     # ── Tabs ───────────────────────────────────────────────────────
 
     def _switch_tab(self, idx: int):
+        """idx maps to stack index: 0=Home, 1=Routines, 2=Learn, 3=Help.
+        Settings (nav_set) is a modal — not a stack page."""
         self._stack.setCurrentIndex(idx)
-        for i, nav in enumerate([self._nav_home, self._nav_rout, self._nav_set, self._nav_help]):
-            nav.set_active(i == idx)
+        navs = [self._nav_home, self._nav_rout, self._nav_learn, None, self._nav_help]
+        # Active mapping: idx 0→home, 1→routines, 2→learn, 3→help (skipping settings at mapping index 3)
+        active_map = {0: self._nav_home, 1: self._nav_rout, 2: self._nav_learn, 3: self._nav_help}
+        active = active_map.get(idx)
+        for nav in (self._nav_home, self._nav_rout, self._nav_learn, self._nav_help):
+            nav.set_active(nav is active)
+        # Settings nav stays inactive since it's a modal trigger
+        self._nav_set.set_active(False)
 
     # ── Status ─────────────────────────────────────────────────────
 

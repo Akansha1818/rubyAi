@@ -262,11 +262,6 @@ class StepWatcher:
                 cx, cy = click
 
                 if abs(cx - tx) <= radius and abs(cy - ty) <= radius:
-                    # Any click near target is intentional — accept it even
-                    # during MIN_GRACE. The grace period was causing first
-                    # clicks to be silently dropped, forcing users to click
-                    # twice. If the click is within our target circle, it's
-                    # a deliberate action, not a race-condition artifact.
                     print(f"[watcher] click ({cx},{cy}) near target ({tx},{ty}) r={radius} — advance", flush=True)
                     return True
                 else:
@@ -277,9 +272,13 @@ class StepWatcher:
             if is_text_input:
                 current_count = hook.keystroke_count
                 if current_count > initial_keystroke_count:
+                    if last_keystroke_time == 0.0:
+                        # First key since step started — log it
+                        print(
+                            f"[watcher] text input started ({current_count - initial_keystroke_count} keys so far)",
+                            flush=True,
+                        )
                     last_keystroke_time = time.time()
-                    # Wait until the user pauses typing for TEXT_INPUT_ADVANCE_SEC,
-                    # indicating they're done with this field
                 if last_keystroke_time > 0 and (time.time() - last_keystroke_time) >= text_advance:
                     typed = current_count - initial_keystroke_count
                     print(f"[watcher] text input complete ({typed} keystrokes + {text_advance}s pause) — advance", flush=True)

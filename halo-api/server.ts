@@ -13,6 +13,7 @@ import classifyStop from "./api/classify-stop";
 import transcribe from "./api/transcribe";
 import searchWeb from "./api/search-web";
 import matchElement from "./api/match-element";
+import describeElements from "./api/describe-elements";
 
 // Auth endpoints
 import authSignin from "./api/auth/signin";
@@ -60,6 +61,7 @@ app.post("/api/classify-stop", classifyStop as any);
 app.post("/api/transcribe", transcribe as any);
 app.post("/api/search-web", searchWeb as any);
 app.post("/api/match-element", matchElement as any);
+app.post("/api/describe-elements", describeElements as any);
 
 // ── Auth (public) ─────────────────────────────────────────────────
 app.post("/api/auth/signin", authSignin as any);

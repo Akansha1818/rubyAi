@@ -213,47 +213,108 @@ def find_element_by_name(target: str, elements: list[dict] = None,
     return _find_loose(target_lower, elements)
 
 
+_CLICKABLE_TYPES = {
+    "Button", "ButtonControl", "SplitButton", "SplitButtonControl",
+    "MenuItem", "MenuItemControl", "TabItem", "TabItemControl",
+    "Hyperlink", "HyperlinkControl", "CheckBox", "CheckBoxControl",
+    "RadioButton", "RadioButtonControl", "ListItem", "ListItemControl",
+    "TreeItem", "TreeItemControl", "ToolBar", "ToolBarControl",
+}
+
+
+_CLICKABLE_ROLES_WEB = {
+    "button", "link", "tab", "menuitem", "option", "checkbox", "radio",
+    "switch", "combobox", "searchbox", "textbox", "listitem",
+}
+_CLICKABLE_TAGS_WEB = {"a", "button", "input", "select", "textarea", "summary"}
+_CONTAINER_ROLES_WEB = {"main", "nav", "article", "section", "region", "group", "banner", "none", "presentation"}
+
+
+def _rank_clickable(el: dict) -> int:
+    """Higher = more clickable. Used to break ties when multiple elements
+    share the same label. Works for BOTH desktop UIA (type field) AND
+    browser extension (role + tag fields)."""
+    # Desktop UIA path
+    t = (el.get("type") or "").strip()
+    if t in _CLICKABLE_TYPES:
+        return 3
+    if any(k in t for k in ("Button", "Menu", "Tab", "Link", "Item")):
+        return 2
+    if t in ("Group", "Pane", "Custom", "Image", "Document", "Window"):
+        return 0
+
+    # Browser path — role / tag from extension
+    role = (el.get("role") or "").strip().lower()
+    tag = (el.get("tag") or "").strip().lower()
+    if role in _CLICKABLE_ROLES_WEB or tag in _CLICKABLE_TAGS_WEB:
+        return 3
+    if role in _CONTAINER_ROLES_WEB or tag in ("div", "span", "section", "article", "nav", "main"):
+        return 0
+
+    return 1
+
+
 def _find_loose(target_lower: str, elements: list[dict]) -> dict | None:
     """Original loose matcher — permissive substring/overlap scoring."""
-    # Pass 1: exact match
-    for el in elements:
-        if el["label"].lower().strip() == target_lower:
-            return el
+    # Pass 1: exact match — prefer clickable controls over containers.
+    # Word's UIA tree has multiple "Pictures" entries (group header + button);
+    # we want the button, not the header.
+    exact_matches = [el for el in elements
+                     if el["label"].lower().strip() == target_lower]
+    if exact_matches:
+        exact_matches.sort(key=_rank_clickable, reverse=True)
+        return exact_matches[0]
 
     if len(target_lower) < 4:
         return None
 
-    # Pass 2: substring / word overlap
-    best = None
-    best_score = 0.0
+    # Pass 2: substring / word overlap with clickable preference.
+    # Score each element, then pick the one with the best score — breaking
+    # ties by preferring clickable controls (Button > Group > Custom).
+    scored: list[tuple[float, int, dict]] = []
 
     for el in elements:
         label = el["label"].lower().strip()
         if not label:
             continue
 
+        # Penalize "Label: Value" status readouts (e.g. "Visibility: Global").
+        # These are often in profile/settings pages showing current state —
+        # not clickable menu items. We apply a HARD penalty (0.2) so they
+        # only win if there's literally nothing else. Don't hard-reject
+        # because some apps use "Label: Value" for actionable rows.
+        colon_penalty = 0.2 if ":" in label else 1.0
+
+        score = 0.0
         # Contains match
         if target_lower in label:
-            score = len(target_lower) / len(label)
-            if score > best_score:
-                best_score = score
-                best = el
+            score = max(score, len(target_lower) / len(label))
         elif label in target_lower:
-            score = len(label) / len(target_lower) * 0.9
-            if score > best_score:
-                best_score = score
-                best = el
-
-        # Word overlap
-        t_words = set(target_lower.split())
-        l_words = set(label.split())
+            score = max(score, len(label) / len(target_lower) * 0.9)
+        # Word overlap — require MAJORITY of target words to overlap.
+        # Filter out punctuation-only "words" like "&" / "-" / "/" so they
+        # don't inflate overlap scores. "Settings & Privacy" overlapping
+        # with "Privacy & Terms" on {"&", "privacy"} was matching wrong.
+        def _real_words(s: str) -> set:
+            return {w for w in s.split() if any(c.isalnum() for c in w) and len(w) > 1}
+        t_words = _real_words(target_lower)
+        l_words = _real_words(label)
         overlap = t_words & l_words
         if overlap:
-            score = len(overlap) / max(len(t_words), 1) * 0.8
-            if score > best_score:
-                best_score = score
-                best = el
+            fraction = len(overlap) / max(len(t_words), 1)
+            if fraction > 0.5 or len(t_words) == 1:
+                score = max(score, fraction * 0.8)
+        # Apply colon penalty — "Visibility: Global" scores lower than "Visibility"
+        score *= colon_penalty
 
+        if score > 0:
+            scored.append((score, _rank_clickable(el), el))
+
+    if not scored:
+        return None
+    # Sort by (score desc, clickable rank desc)
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    best_score, _, best = scored[0]
     return best if best_score > 0.25 else None
 
 

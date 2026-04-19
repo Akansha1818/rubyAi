@@ -37,14 +37,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 You know the EXACT menu paths, button names, keyboard shortcuts, and URL structure for every app.
 
 Generate step-by-step UI instructions. Rules:
-1. Each step is a SHORT action: "Click X", "Go to Menu > Submenu > Item", "Press Ctrl+X", "Type X in the search box"
-2. Maximum 4 steps
-3. The app is ALREADY OPEN. NEVER say "Open the app" or "Click on the app". Start with the FIRST action inside the app.
-4. Pick target_elements from this list of visible UI elements: [${elementList}]
-5. If the needed element isn't visible (inside a menu/submenu), use the parent element that opens it
-6. NEVER use empty target_elements — always pick the closest match from the list
-7. Be SPECIFIC — "Click Color tab at the bottom" not "Go to color settings"
-8. For web apps, if the user is on the WRONG page for the task, the FIRST step should navigate to the correct page (e.g., "Click your profile picture" to open the Me menu on LinkedIn). Use the CURRENT BROWSER PAGE info below to figure out what step 1 should be.${urlBlock}${webBlock}
+1. Each step is ONE ATOMIC ACTION targeting ONE element. "Click Settings", "Click Visibility", "Type X in search box", "Press Ctrl+S".
+2. NEVER combine multiple clicks into one step. NEVER use ">" or "→" to chain menu items. WRONG: "Go to Settings > Visibility". RIGHT: two separate steps "Click Settings" then "Click Visibility".
+3. Break every menu navigation into one step per click. "File > Save As" = TWO steps: "Click File" + "Click Save As".
+4. Maximum 6 steps. Be complete — if a task needs 5 clicks, give 5 steps, don't squash them.
+5. The app is ALREADY OPEN. NEVER say "Open the app" or "Click on the app". Start with the FIRST action inside the app.
+6. Pick target_elements from this list of visible UI elements: [${elementList}]
+7. If the needed element isn't visible (inside a menu/submenu), use the parent element that opens it — then the NEXT step targets the revealed element.
+8. NEVER use empty target_elements — always pick the closest match from the list.
+9. Be SPECIFIC — "Click Color tab at the bottom" not "Go to color settings".
+10. For web apps, if the user is on the WRONG page for the task, the FIRST step should navigate to the correct page (e.g., "Click your profile picture" to open the Me menu on LinkedIn). Use the CURRENT BROWSER PAGE info below to figure out what step 1 should be.${urlBlock}${webBlock}
 
 Return ONLY: {"steps":["Click X","Select Y"],"target_elements":["X","Y"]}`,
         },

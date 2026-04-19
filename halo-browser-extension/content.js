@@ -109,10 +109,23 @@
 
   // ── Visibility + label extraction ────────────────────────────────
 
-  function isVisible(rect) {
+  function isVisible(rect, el) {
     if (rect.width < 4 || rect.height < 4) return false;
     if (rect.top > window.innerHeight || rect.bottom < 0) return false;
     if (rect.left > window.innerWidth || rect.right < 0) return false;
+    // Also reject CSS-hidden elements (display:none, visibility:hidden,
+    // opacity:0, or pointer-events:none). LinkedIn keeps duplicate
+    // "Settings & Privacy" nav items pre-rendered but hidden at page
+    // top — without this check they get included in the scan and the
+    // matcher picks them over the real visible dropdown item.
+    if (el) {
+      try {
+        const cs = window.getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") return false;
+        if (parseFloat(cs.opacity) === 0) return false;
+        if (cs.pointerEvents === "none") return false;
+      } catch (e) {}
+    }
     return true;
   }
 
@@ -140,7 +153,7 @@
 
   function addElement(elements, seen, el, count) {
     const rect = el.getBoundingClientRect();
-    if (!isVisible(rect)) return count;
+    if (!isVisible(rect, el)) return count;
 
     const label = extractLabel(el);
     if (!label) return count;

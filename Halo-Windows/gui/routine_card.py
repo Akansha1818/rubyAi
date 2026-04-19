@@ -147,6 +147,13 @@ class RoutineRow(QWidget):
             return
         key = self.routine.get("name") or name
         if app.memory.delete_routine(key):
+            # Also delete from cloud so it doesn't come back on next launch
+            sync = getattr(app, "_sync_client", None) or getattr(app, "sync_client", None)
+            if sync is not None:
+                try:
+                    sync.delete_remote(key)
+                except Exception as e:
+                    print(f"[gui] cloud delete failed: {e}", flush=True)
             get_bus().routines_changed.emit()
 
 

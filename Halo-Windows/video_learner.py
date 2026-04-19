@@ -108,6 +108,68 @@ def _get_clipboard_text() -> str:
         return ""
 
 
+# App detection keywords for video transcript scanning. Each entry:
+# (canonical_app_name, keyword_regex). The canonical app_name is what
+# we store on the routine — it should match what `detect_app()` returns
+# for that app when it's foregrounded.
+_APP_KEYWORDS = [
+    ("Figma", r"\bfigma\b"),
+    ("Photoshop", r"\b(photoshop|adobe\s+photoshop)\b"),
+    ("Illustrator", r"\b(illustrator|adobe\s+illustrator)\b"),
+    ("Premiere", r"\b(premiere\s+pro|adobe\s+premiere|premiere)\b"),
+    ("After Effects", r"\b(after\s+effects|adobe\s+after\s+effects)\b"),
+    ("Word", r"\b(microsoft\s+word|ms\s+word|\bword\b(?!\s+(press|document|count)))"),
+    ("Excel", r"\b(microsoft\s+excel|ms\s+excel|\bexcel\b)"),
+    ("PowerPoint", r"\b(powerpoint|power\s*point)\b"),
+    ("Outlook", r"\b(outlook|microsoft\s+outlook)\b"),
+    ("Visual Studio Code", r"\b(vs\s*code|visual\s+studio\s+code|vscode)\b"),
+    ("Visual Studio", r"\bvisual\s+studio\b(?!\s+code)"),
+    ("Notion", r"\bnotion\b(?!\s+of)"),
+    ("Slack", r"\bslack\b(?!\s+(line|jaw|off))"),
+    ("Discord", r"\bdiscord\b"),
+    ("Blender", r"\bblender\b"),
+    ("Obs", r"\bobs\b(?:\s+(studio|program))?"),
+    ("FL Studio", r"\bfl\s+studio\b"),
+    ("Ableton", r"\bableton(\s+live)?\b"),
+    ("Canva", r"\bcanva\b"),
+    ("Gmail", r"\bgmail\b"),
+    ("YouTube", r"\byoutube\b"),
+    ("LinkedIn", r"\blinkedin\b"),
+    ("ChatGPT", r"\b(chat\s*gpt|chatgpt)\b"),
+    ("Github", r"\bgithub\b"),
+    ("Chrome", r"\bgoogle\s+chrome\b"),
+    ("Firefox", r"\bfirefox\b"),
+]
+
+
+def _detect_app_from_transcript(transcript: str) -> str:
+    """Scan a tutorial transcript for app mentions. Returns the most-mentioned
+    known app, or empty string if nothing crosses the threshold.
+
+    Uses case-insensitive regex so "Figma", "figma", and "FIGMA" all count.
+    Requires at least 3 mentions to reduce false positives (a narrator who
+    says 'word' once while teaching Figma shouldn't derail).
+    """
+    if not transcript or len(transcript) < 50:
+        return ""
+    import re as _re
+    text = transcript.lower()
+    counts: dict[str, int] = {}
+    for app, pattern in _APP_KEYWORDS:
+        try:
+            n = len(_re.findall(pattern, text, flags=_re.IGNORECASE))
+        except _re.error:
+            continue
+        if n >= 3:  # minimum mention threshold
+            counts[app] = n
+    if not counts:
+        return ""
+    # Winner = highest mention count
+    winner = max(counts.items(), key=lambda kv: kv[1])
+    print(f"[learner] keyword scan: {dict(counts)} -> '{winner[0]}'", flush=True)
+    return winner[0]
+
+
 def _looks_like_url(s: str) -> bool:
     """Strict URL detection — must be a single-line clean URL, not a blob of
     text that happens to contain 'http' somewhere. Protects against multi-line
@@ -239,6 +301,16 @@ class VideoLearner:
                 return
 
             print(f"[learner] Transcript ({len(transcript)} chars, {len(segments)} segments)", flush=True)
+
+            # ── Step 3.5: Local keyword scan for app detection ─────────
+            # Whisper transcript says the tutorial target app hundreds of
+            # times ("open Figma... click the File menu... in Figma you can...").
+            # Scan before the backend call so if user paused in Word while
+            # pasting a Figma tutorial link, we don't save it as a Word routine.
+            keyword_app = _detect_app_from_transcript(transcript)
+            if keyword_app and keyword_app.lower() != app_name.lower():
+                print(f"[learner] target app: '{app_name}' -> '{keyword_app}' (keyword scan)", flush=True)
+                app_name = keyword_app
 
             # ── Step 4: Extract steps via backend ──────────────────────
             self._say("Extracting the steps.")
@@ -392,10 +464,28 @@ class VideoLearner:
                 self.memory.save_routine(routine_name, app_name, routine_steps)
 
             if saved_now:
+                # Refresh the GUI routine grid immediately
+                try:
+                    from gui.signals import get_bus
+                    get_bus().routines_changed.emit()
+                except Exception:
+                    pass
+                # Voice-first rename prompt — same flow as live recordings.
+                # app.py's on_command sees `pending_rename_routine` and the
+                # next "keep"/"rename" utterance decides. The GUI also shows
+                # the NameDialog when rename is chosen.
+                try:
+                    import sys as _sys
+                    main_mod = _sys.modules.get("__main__")
+                    if main_mod is not None:
+                        setattr(main_mod, "pending_rename_routine", routine_name)
+                except Exception:
+                    pass
                 self._say_and_wait(
-                    f"Saved {routine_name} with {n} steps. Say do my {routine_name} to replay it."
+                    f"I learned {routine_name} with {n} steps from the video. "
+                    f"Is that name good, or do you want to rename it?"
                 )
-                print(f"[learner] Done. Routine '{routine_name}' saved with {n} steps.", flush=True)
+                print(f"[learner] Done. Routine '{routine_name}' saved with {n} steps — awaiting rename decision.", flush=True)
             else:
                 # Conflict — the callback already spoke the prompt and stored pending state
                 print(f"[learner] Routine '{routine_name}' deferred — waiting on user conflict resolution", flush=True)

@@ -127,7 +127,7 @@ class VoiceInputManager:
 
         # Grace period after TTS finishes — mic is briefly suppressed to
         # let room acoustics/speaker echo die down before we re-arm.
-        TTS_ECHO_GRACE_SEC = 0.8
+        TTS_ECHO_GRACE_SEC = 0.3  # was 0.8 — cut to let user say "stop" mid-flow faster
         last_tts_end_time = 0.0
 
         speech_buffer = []
@@ -368,7 +368,18 @@ class VoiceInputManager:
             if text and init_prompt:
                 text_norm = text.lower().strip().rstrip(".,!?")
                 prompt_norm = init_prompt.lower().strip().rstrip(".,!?")
-                if text_norm == prompt_norm or (text_norm and text_norm in prompt_norm):
+                # Critical voice commands must NEVER be filtered as prompt leakage
+                # even if they're short and happen to appear in the Whisper bias prompt.
+                # Otherwise "stop" / "cancel" / "skip" / "halo" get silently dropped.
+                _critical_commands = {
+                    "stop", "cancel", "skip", "halo", "quit", "shutdown",
+                    "next", "goodbye", "pause", "mute",
+                }
+                is_critical = text_norm in _critical_commands
+                if not is_critical and (
+                    text_norm == prompt_norm
+                    or (len(text_norm) >= 15 and text_norm and text_norm in prompt_norm)
+                ):
                     print(f"[voice] dropped prompt leakage: '{text}'", flush=True)
                     return None
 

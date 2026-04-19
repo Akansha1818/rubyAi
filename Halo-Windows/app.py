@@ -61,6 +61,7 @@ memory: MemoryStore = None
 current_steps = []
 current_targets = []
 current_recorded_coords: list[tuple | None] = []  # Per-step (x,y) fallback from recorder, parallel to current_targets
+current_vision_descriptions: list[str] = []  # Per-step rich visual description from /api/describe-elements (browsers only)
 current_step_index = 0
 current_app_name = ""
 current_task = ""
@@ -117,6 +118,294 @@ BROWSER_CHROME_KEYWORDS = (
 )
 
 BROWSER_APPS = {"Brave", "Chrome", "Firefox", "Edge"}
+
+
+# Labels almost never the right click target. Status badges, version
+# strings, generic CTAs that appear many places. The planner LLM was
+# picking these because they're short and sound action-y.
+_GARBAGE_LABELS = {
+    "go", "get", "now", "new", "free", "pro", "beta", "alpha", "trial",
+    "active", "online", "offline", "loading", "ready", "done",
+    "click here", "learn more", "see more", "show more", "view all",
+    "·", ".", "...", "…", "—", "-",
+}
+
+# Element types that are pure decoration — never a real click target.
+# Keep CONTAINERS/Groups in the list (they often have meaningful labels)
+# but drop pure visual elements.
+_DECORATION_TYPES = {"Image", "ImageControl", "Separator", "SeparatorControl",
+                     "Thumb", "ThumbControl"}
+
+
+def _looks_like_junk_label(label: str) -> bool:
+    """True if the label is something the planner should NEVER pick as a
+    click target: window titles, URLs, email addresses, long sentences,
+    timestamps, etc."""
+    l = label.strip()
+    if not l:
+        return True
+    low = l.lower()
+    # Window titles ("ChatGPT - Brave", "Document1 - Word")
+    if " - brave" in low or " - chrome" in low or " - firefox" in low or " - edge" in low:
+        return True
+    if low.endswith(" - word") or low.endswith(" - excel") or low.endswith(" - powerpoint"):
+        return True
+    # URLs / domains
+    if low.startswith("http://") or low.startswith("https://") or low.startswith("www."):
+        return True
+    if low.endswith(".com") or low.endswith(".org") or low.endswith(".net") or low.endswith(".io"):
+        return True
+    # Email-like
+    if "@" in l and "." in l.split("@", 1)[-1]:
+        return True
+    # Overlong "paragraph" labels (tooltips, narration, content)
+    if len(l) > 60:
+        return True
+    # Pure timestamps / numbers
+    stripped = l.replace(":", "").replace(".", "").replace(",", "").replace(" ", "").replace("-", "")
+    if stripped.isdigit() and len(stripped) >= 4:
+        return True
+    # Prompt-injection patterns from vision hallucination
+    if "->" in l or l.startswith("[") or l.startswith("{"):
+        return True
+    return False
+
+
+def _curate_planner_labels(elements: list[dict]) -> list[str]:
+    """Filter the UI element list down to labels that are useful for the
+    planner LLM. Drop garbage (status badges, decorations, single chars,
+    duplicates, window titles, URLs) so the LLM picks real action targets.
+    Returns up to 100 unique cleaned labels, with clickable controls first."""
+    seen: set[str] = set()
+    clickable: list[str] = []
+    other: list[str] = []
+    for e in elements:
+        label = (e.get("label") or "").strip()
+        if not label:
+            continue
+        el_type = (e.get("type") or "").strip()
+        if el_type in _DECORATION_TYPES:
+            continue
+        # Drop window titles, URLs, emails, long paragraphs, timestamps
+        if _looks_like_junk_label(label):
+            continue
+        # Drop garbage one-word chrome labels (case-insensitive)
+        norm = label.lower().strip(" .·…-—")
+        if norm in _GARBAGE_LABELS:
+            continue
+        if len(norm) <= 1:
+            continue
+        if label in seen:
+            continue
+        seen.add(label)
+        # Prioritize clickable controls — they go first in the list the
+        # planner sees, so the LLM is biased toward picking real buttons.
+        role = (e.get("role") or "").lower()
+        tag = (e.get("tag") or "").lower()
+        is_clickable = (
+            el_type in _CLICKABLE_TYPES_HINT
+            or any(k in el_type for k in ("Button", "Menu", "Tab", "Link", "Item"))
+            or role in ("button", "link", "tab", "menuitem", "option", "checkbox",
+                         "radio", "combobox", "listitem")
+            or tag in ("a", "button", "input", "select", "textarea", "summary")
+        )
+        if is_clickable:
+            clickable.append(label)
+        else:
+            other.append(label)
+    # Clickables first, then other — up to 100 total
+    merged = clickable + other
+    return merged[:100]
+
+
+# Desktop UIA clickable hint (duplicate of ui_elements.py list — kept here
+# so this module doesn't have to import from ui_elements, which imports
+# pywinauto and takes time on first touch).
+_CLICKABLE_TYPES_HINT = {
+    "Button", "ButtonControl", "SplitButton", "SplitButtonControl",
+    "MenuItem", "MenuItemControl", "TabItem", "TabItemControl",
+    "Hyperlink", "HyperlinkControl", "CheckBox", "CheckBoxControl",
+    "RadioButton", "RadioButtonControl", "ListItem", "ListItemControl",
+    "TreeItem", "TreeItemControl", "ToolBar", "ToolBarControl",
+}
+
+
+def _batch_describe_browser_steps(steps: list, url: str, page_title: str) -> list:
+    """For a browser guide plan, look up or fetch rich visual descriptions
+    for each step. Returns a list the same length as `steps` — each entry
+    is either the cached/fresh description, or empty string on failure.
+
+    Flow:
+      1. Check vision_cache for each step — cached entries skip vision entirely
+      2. If ANY step is missing a description, take ONE screenshot and batch
+         all missing descriptions into a single /api/describe-elements call
+      3. Populate cache with fresh descriptions for next time
+    """
+    try:
+        from vision_cache import vision_cache
+        from screen_capture import grab_screen_b64
+    except Exception as e:
+        print(f"[halo] hybrid: import failed: {e}", flush=True)
+        return [""] * len(steps)
+
+    descriptions: list = [""] * len(steps)
+    missing_idxs: list = []
+    missing_steps: list = []
+    for i, step in enumerate(steps):
+        cached = vision_cache.get(url, step)
+        if cached:
+            descriptions[i] = cached
+        else:
+            missing_idxs.append(i)
+            missing_steps.append(step)
+
+    cache_hits = len(steps) - len(missing_idxs)
+    if cache_hits:
+        print(f"[halo] hybrid: {cache_hits}/{len(steps)} cached, {len(missing_idxs)} missing", flush=True)
+    else:
+        print(f"[halo] hybrid: 0/{len(steps)} cached — fetching all via vision", flush=True)
+
+    if not missing_steps:
+        return descriptions
+
+    # Take ONE screenshot for all missing steps
+    try:
+        shot = grab_screen_b64()
+    except Exception as e:
+        print(f"[halo] hybrid: screenshot failed: {e}", flush=True)
+        return descriptions
+
+    if not shot:
+        return descriptions
+
+    # Batch-describe — groq's llama-4-scout returns all descriptions in one call
+    try:
+        app_hint = (page_title or "").split(" - ")[0][:40] or "web app"
+        result = backend.describe_elements(shot, missing_steps[:8], app_name=app_hint)
+        fresh = result.get("descriptions", []) or []
+        for j, idx in enumerate(missing_idxs[:8]):
+            if j < len(fresh) and fresh[j]:
+                descriptions[idx] = fresh[j]
+                vision_cache.set(url, steps[idx], fresh[j])
+        print(f"[halo] hybrid: vision returned {sum(1 for d in fresh if d)}/{len(missing_steps)} descriptions", flush=True)
+    except Exception as e:
+        print(f"[halo] hybrid: describe-elements failed: {e}", flush=True)
+
+    return descriptions
+
+
+def _hide_cursor_after_click_or_timeout(target_xy: tuple, timeout_sec: float = 20.0):
+    """Navigate path helper — after pointing the cursor at an element,
+    wait for the user to click (anywhere near the target) OR a timeout,
+    then hide the cursor overlay. Keeps the screen clean after one-shot
+    navigate commands."""
+    try:
+        from step_watcher import _get_shared_hook
+        hook = _get_shared_hook()
+        hook.last_click_xy = None
+        tx, ty = target_xy
+        start = time.time()
+        while (time.time() - start) < timeout_sec:
+            click = hook.last_click_xy
+            if click:
+                cx, cy = click
+                # Any click within 120px of target → they acted, hide cursor
+                if abs(cx - tx) <= 120 and abs(cy - ty) <= 120:
+                    break
+                # Click anywhere else → also hide (user moved on)
+                break
+            time.sleep(0.1)
+    except Exception as e:
+        print(f"[halo] navigate hide-wait error: {e}", flush=True)
+    try:
+        if overlay is not None:
+            overlay.hide_cursor()
+    except Exception:
+        pass
+
+
+def _get_browser_window_title() -> str:
+    """Return the raw foreground window title (used when the Halo browser
+    extension can't report the page — blocked sites, extension disabled,
+    incognito without extension access, etc.)."""
+    try:
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        ctypes.windll.user32.GetWindowTextW(hwnd, buf, length + 1)
+        return (buf.value or "").strip()
+    except Exception:
+        return ""
+
+
+# Sites where browsers intentionally block extensions from reading page
+# content. Halo can't see into these — instead of blindly planning against
+# the browser chrome, give honest, useful guidance for each.
+#
+# Each entry: (keyword_in_title_or_task, friendly response, short overlay text)
+_BLOCKED_SITES = [
+    {
+        "site": "Chrome Web Store",
+        "title_keywords": ("chrome web store", "developer dashboard", "chromewebstore"),
+        "task_keywords": ("publish extension", "post extension", "submit extension",
+                           "upload extension", "google extension"),
+        "response": (
+            "I can't see inside the Chrome Web Store — Google blocks extensions "
+            "from reading that page, including mine. To publish your extension, "
+            "sign in at chromewebstore.google.com/devconsole, pay the one-time "
+            "five-dollar developer fee if it's your first time, click New Item, "
+            "upload a zip of your extension folder, fill in the store listing, "
+            "and submit for review."
+        ),
+        "short": "Chrome Web Store blocks extensions — guiding you verbally",
+    },
+    {
+        "site": "Banking / Financial sites",
+        "title_keywords": ("paypal", "chase", "bank of america", "wells fargo",
+                           "citibank", "hsbc", "barclays", "santander"),
+        "task_keywords": ("transfer money", "pay bill", "check balance"),
+        "response": (
+            "I can't see inside banking pages — they block extensions for "
+            "security. You'll need to navigate that yourself. I'd rather you "
+            "confirm every click on financial sites anyway."
+        ),
+        "short": "Banking sites block extensions",
+    },
+    {
+        "site": "Government / sensitive",
+        "title_keywords": ("gov.in", ".gov", "passport", "aadhaar", "irs.gov"),
+        "task_keywords": ("file tax", "passport application"),
+        "response": (
+            "Government sites usually block extensions. I can't see this page, "
+            "so please navigate it yourself. I can describe the general flow "
+            "if you tell me what you're trying to do."
+        ),
+        "short": "Government sites block extensions",
+    },
+]
+
+
+def _check_blocked_site(window_title: str, task: str) -> "dict | None":
+    """Return a blocked-site handler if the current browser page matches one,
+    or None. Matches on either the window title OR the user's task phrasing."""
+    title_lower = (window_title or "").lower()
+    task_lower = (task or "").lower()
+    for entry in _BLOCKED_SITES:
+        # Match if ANY title keyword appears, OR any task keyword appears
+        if any(k in title_lower for k in entry["title_keywords"]):
+            return entry
+        if any(k in task_lower for k in entry["task_keywords"]):
+            # Task-based match — also confirm we're probably on that site
+            # (avoid false positives for "can you help me publish extension"
+            # when the user isn't actually on the store yet).
+            # Soft match: if ANY word from title_keywords is in title, confirm.
+            if any(k.split()[0] in title_lower for k in entry["title_keywords"]):
+                return entry
+    return None
 
 
 def _page_name_from_title_url(title: str, url: str) -> str:
@@ -421,6 +710,8 @@ def process_command(transcript: str, forced_app: str = ""):
         global _web_fallback_used_this_session, current_routine_name, current_routine_is_video, current_recorded_coords
         current_task = target
         session_results = []
+        globals()["_last_step_uia_count"] = 0  # reset nav-drop tracker per session
+        globals()["_last_step_browser_url"] = ""  # reset URL-stability tracker
         _web_fallback_used_this_session = False
         current_routine_name = ""  # Clear — this is a guide, not a routine replay
         current_routine_is_video = False  # Guide flows always use loose matching
@@ -459,8 +750,14 @@ def process_command(transcript: str, forced_app: str = ""):
             # Start API call with empty names, update after scan finishes
             ui_elems = ui_future.result()
 
-        ui_names = [e["label"] for e in ui_elems[:100]]
-        print(f"[halo] {len(ui_elems)} elements", flush=True)
+        # Build a curated list for the planner — drop garbage labels that
+        # confuse the LLM. Keep clickable controls (Button/MenuItem/Tab/Link),
+        # drop pure-static decorations and ambiguous one-word chrome labels
+        # that are almost never the actual click target ("Go", "Get", "Now",
+        # "Yes", "OK" can be valid sometimes — only drop if they look like
+        # status badges, not actions).
+        ui_names = _curate_planner_labels(ui_elems)
+        print(f"[halo] {len(ui_elems)} elements ({len(ui_names)} sent to planner)", flush=True)
 
         if len(ui_elems) == 0:
             voice_output.speak(f"I can't find {current_app_name}. Make sure it's open.")
@@ -481,6 +778,20 @@ def process_command(transcript: str, forced_app: str = ""):
         except Exception:
             pass
 
+        # Blocked-site detection — when we're in a browser but the extension
+        # isn't reporting (stale/missing/blocked), read the window title to
+        # figure out which site. Some sites (chromewebstore.google.com,
+        # banking, gov) block extensions by design. Halo can't see those —
+        # so instead of blindly planning, give a honest helpful response.
+        if current_app_name in BROWSER_APPS and not browser_url:
+            win_title = _get_browser_window_title()
+            blocked = _check_blocked_site(win_title, target)
+            if blocked:
+                print(f"[halo] blocked-site hit: {blocked['site']}", flush=True)
+                voice_output.speak(blocked["response"])
+                overlay.show_step(blocked["short"], 300, 200)
+                return
+
         plan = planner.plan(
             current_app_name, target, ui_names,
             current_url=browser_url, page_title=browser_title,
@@ -488,6 +799,8 @@ def process_command(transcript: str, forced_app: str = ""):
         current_steps = plan.get("steps", [])
         current_targets = plan.get("target_elements", [])
         current_recorded_coords = []  # Guide flow has no recorded coords
+        global current_vision_descriptions
+        current_vision_descriptions = []
         source = plan.get("source", "api")
 
         # ── Agent 5: Search (fallback if Planner returned < 2 steps) ─
@@ -502,6 +815,72 @@ def process_command(transcript: str, forced_app: str = ""):
         if not current_steps:
             voice_output.speak("I couldn't figure out the steps for that.")
             return
+
+        # ── Browser: ALWAYS use Tavily docs for named web apps ────────
+        # LinkedIn, Gmail, ChatGPT etc. have real multi-step flows that the
+        # planner LLM hallucinates wrong (or short) versions of. Vision
+        # can't fix a wrong plan — it can only find elements that exist
+        # on screen right now. So for named web apps, ALWAYS fetch real
+        # docs via Tavily and re-plan with them. Cached per (app, task)
+        # so repeat runs are instant (0ms) — first run costs ~1.5-2s.
+        is_browser_context_early = (
+            current_app_name in BROWSER_APPS or bool(browser_url)
+        )
+        is_named_web_app = (
+            is_browser_context_early and current_app_name not in BROWSER_APPS
+        )
+        if is_named_web_app:
+            try:
+                from plan_cache import plan_cache
+                cached_plan = plan_cache.get(current_app_name, target)
+                if cached_plan:
+                    print(f"[halo] plan cache HIT for '{current_app_name}' / '{target}'", flush=True)
+                    current_steps = cached_plan["steps"]
+                    current_targets = cached_plan["target_elements"]
+                    source = "cache+web"
+                else:
+                    print(f"[halo] named web app '{current_app_name}' — grounding plan via Tavily docs", flush=True)
+                    upgraded = _try_web_fallback_replan(current_app_name, target, "")
+                    # Accept the upgrade if it has at least as many steps
+                    # (docs-grounded beats hallucinated even at same length)
+                    if upgraded and upgraded.get("steps"):
+                        up_steps = upgraded["steps"]
+                        up_targets = upgraded["target_elements"]
+                        # Only accept if upgrade is different from current plan
+                        # (don't regress to identical hallucination)
+                        if up_steps != current_steps:
+                            current_steps = up_steps
+                            current_targets = up_targets
+                            plan_cache.set(current_app_name, target, current_steps, current_targets)
+                            source = "api+web"
+                            print(f"[halo] plan grounded via docs: {len(current_steps)} steps", flush=True)
+                        else:
+                            print(f"[halo] docs plan matches planner — keeping as-is", flush=True)
+                    else:
+                        print(f"[halo] docs fetch returned nothing — using planner plan", flush=True)
+            except Exception as e:
+                print(f"[halo] plan upgrade error: {e}", flush=True)
+
+        # ── Browser hybrid: describe ONLY step 1 upfront ───────────────
+        # Web apps need vision because DOM labels are unreliable, but
+        # describing all steps from a SINGLE upfront screenshot is wrong —
+        # steps 2+ happen after step 1's click opens a modal/menu, so the
+        # initial screenshot doesn't even show those targets yet. Describe
+        # step 1 now (visible in current screenshot), leave 2..N empty —
+        # the executor will take a fresh screenshot at each step and
+        # describe just that one (HYBRID LIVE REDO path in executor).
+        is_browser_context = (
+            current_app_name in BROWSER_APPS or bool(browser_url)
+        )
+        if is_browser_context and current_steps:
+            current_vision_descriptions = _batch_describe_browser_steps(
+                current_steps[:1],  # only step 1 from current screenshot
+                browser_url, browser_title
+            )
+            # Pad with empty strings so list aligns to len(current_steps).
+            # Empty = "describe live when this step runs".
+            while len(current_vision_descriptions) < len(current_steps):
+                current_vision_descriptions.append("")
 
         # Skip leading steps that are already satisfied. If step N+1's target
         # is already visible in the current UI scan, step N (usually "click
@@ -550,6 +929,13 @@ def process_command(transcript: str, forced_app: str = ""):
             memory.log_event("element_found", {
                 "app_name": current_app_name, "element_label": target, "x": cx, "y": cy
             })
+            # Hide the cursor overlay after the user clicks (or after 20s).
+            # Navigate is a one-shot "point here" — shouldn't linger forever.
+            threading.Thread(
+                target=_hide_cursor_after_click_or_timeout,
+                args=((cx, cy), 20.0),
+                daemon=True,
+            ).start()
         else:
             # Browser: point to address bar
             is_browser = current_app_name.lower() in ["brave", "chrome", "edge", "firefox"]
@@ -560,6 +946,11 @@ def process_command(transcript: str, forced_app: str = ""):
                 if addr:
                     overlay.animate_to(addr["x"], addr["y"], f"Type {target} here")
                     voice_output.speak(f"Click the address bar and type {target}.")
+                    threading.Thread(
+                        target=_hide_cursor_after_click_or_timeout,
+                        args=((addr["x"], addr["y"]), 20.0),
+                        daemon=True,
+                    ).start()
                 else:
                     voice_output.speak(f"Press Ctrl+L and type {target}.")
             else:
@@ -805,6 +1196,105 @@ def _try_resolve_pending_routine_save(transcript: str) -> bool:
     return True  # still consumed — user is in the resolution loop
 
 
+def start_video_learning_with_url(routine_name: str, url: str):
+    """Kick off video learning with an explicit URL (no clipboard read).
+    Called by the GUI Learn tab when the user pastes a link directly."""
+    global video_learner, video_learning_thread
+    if video_learner is None:
+        voice_output.speak("Video learning isn't available.")
+        return
+    if video_learning_thread and video_learning_thread.is_alive():
+        voice_output.speak("I'm already learning from a video. Wait for it to finish or say stop.")
+        return
+
+    url = (url or "").strip()
+    if not url:
+        voice_output.speak("I need a video URL.")
+        return
+
+    from video_learner import _looks_like_url, _looks_like_local_file
+    if not (_looks_like_url(url) or _looks_like_local_file(url)):
+        voice_output.speak("That doesn't look like a valid video URL or file path.")
+        print(f"[halo] start_video_learning_with_url: invalid source '{url[:60]}'", flush=True)
+        return
+
+    app_for_routine = current_app_name or "Unknown"
+    video_learner.reset()
+
+    def _wrapped():
+        import traceback
+        VoiceInputManager.exclusive_mode_active = True
+        try:
+            video_learner.learn_from_source(routine_name, app_for_routine, url)
+        except BaseException as e:
+            print(f"[learner] CRASH: {type(e).__name__}: {e}", flush=True)
+            traceback.print_exc()
+            try:
+                voice_output.speak("Sorry, learning failed.")
+            except Exception:
+                pass
+        finally:
+            VoiceInputManager.exclusive_mode_active = False
+
+    video_learning_thread = threading.Thread(target=_wrapped, daemon=True)
+    video_learning_thread.start()
+
+
+def wipe_all_data():
+    """Delete every local routine + knowledge-base entry AND every cloud routine
+    for the signed-in user. Called by Settings > Account > Delete all my data.
+    Does NOT sign the user out — that's a separate action."""
+    global memory
+    # Local wipe
+    if memory is not None:
+        try:
+            with memory._lock:
+                memory._kb = {
+                    "apps": {},
+                    "routines": {},
+                    "learned_vocabulary": {},
+                    "global_patterns": {},
+                }
+                memory._save()
+            print("[halo] wiped all local routines + learned data", flush=True)
+        except Exception as e:
+            print(f"[halo] local wipe failed: {e}", flush=True)
+
+    # Cloud wipe — delete each routine on the server
+    sync = globals().get("sync_client")
+    if sync is not None and sync._auth.is_signed_in:
+        try:
+            import requests
+            resp = requests.get(
+                f"{sync._backend}/api/routines/list",
+                headers=sync._auth.auth_header(),
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                for r in resp.json().get("routines", []):
+                    name = r.get("name")
+                    if name:
+                        try:
+                            requests.post(
+                                f"{sync._backend}/api/routines/delete",
+                                json={"name": name},
+                                headers=sync._auth.auth_header(),
+                                timeout=10,
+                            )
+                        except Exception:
+                            pass
+                print("[halo] wiped cloud routines", flush=True)
+        except Exception as e:
+            print(f"[halo] cloud wipe failed: {e}", flush=True)
+
+    # Refresh the GUI grid
+    try:
+        from gui.signals import get_bus
+        get_bus().routines_changed.emit()
+    except Exception:
+        pass
+
+
 def start_video_learning(routine_name: str):
     """Kick off background video-learning for a tutorial. URL comes from clipboard."""
     global video_learner, video_learning_thread
@@ -1024,19 +1514,98 @@ def run_step_with_critic(step_idx: int):
     if (current_app_name in desktop_apps
         and len(all_elements) < 30
         and not get_active_browser_page()):  # don't double-wait for browser pages
-        print(f"[halo] UI scan looks broken ({len(all_elements)} elements) — waiting and retrying", flush=True)
-        time.sleep(0.8)
+        print(f"[halo] UI scan looks broken ({len(all_elements)} elements) — quick retry", flush=True)
+        time.sleep(0.3)
         all_elements = get_all_elements(current_app_name)
         print(f"[halo] retry scan: {len(all_elements)} elements", flush=True)
+
+    # Browser mid-navigation detection. Two triggers:
+    #   1. Absolute: UIA count < 50 (page is clearly not loaded)
+    #   2. Relative: UIA count dropped to <40% of the PREVIOUS step's count
+    #      (catches cases where previous page had 250+ elements and current
+    #      has 90 — that's mid-navigation even though 90 > 50)
+    is_browser_flow = bool(current_vision_descriptions)
+    if step_idx > 0 and is_browser_flow:
+        from ui_elements import get_ui_elements as _get_ui
+        uia_count = 0
+        try:
+            _uia_only = _get_ui(app_name=current_app_name)
+            uia_count = len(_uia_only) if _uia_only else 0
+        except Exception:
+            uia_count = len(all_elements)
+        prev_count = globals().get("_last_step_uia_count", 0)
+        absolute_drop = uia_count < 50
+        relative_drop = (
+            prev_count > 100 and uia_count < int(prev_count * 0.4)
+        )
+        # Rule 3: URL stability check — detect SPA navigation even when
+        # element count doesn't drop much. Compare current browser URL
+        # against the URL at the previous step. If they differ, the
+        # page may still be mid-navigation even if elements look OK.
+        current_url_now = ""
+        try:
+            page = get_active_browser_page()
+            if page:
+                current_url_now = page.get("url", "")
+        except Exception:
+            pass
+        prev_url = globals().get("_last_step_browser_url", "")
+        url_just_changed = (
+            prev_url and current_url_now and prev_url != current_url_now
+        )
+        if absolute_drop or relative_drop or url_just_changed:
+            if absolute_drop:
+                reason = "<50 absolute"
+            elif relative_drop:
+                reason = f"drop {prev_count}->{uia_count}"
+            else:
+                reason = "url changed"
+            print(f"[halo] browser mid-navigation ({reason}) — settling 1.5s", flush=True)
+            time.sleep(1.5)
+            all_elements = get_all_elements(current_app_name)
+            try:
+                _fresh = _get_ui(app_name=current_app_name)
+                uia_count = len(_fresh) if _fresh else uia_count
+            except Exception:
+                pass
+            print(f"[halo] post-settle scan: {len(all_elements)} elements", flush=True)
+            # Second settle: LinkedIn, Gmail etc. have 150-300 normal elements.
+            # If we're still under 100, the page is STILL loading — wait another
+            # 2s and rescan. Prevents stale cache hits from matching against
+            # a mid-load sidebar where target hasn't rendered yet.
+            if uia_count < 100:
+                print(f"[halo] still loading ({uia_count} UIA) — second settle 2s", flush=True)
+                time.sleep(2.0)
+                all_elements = get_all_elements(current_app_name)
+                try:
+                    _fresh2 = _get_ui(app_name=current_app_name)
+                    uia_count = len(_fresh2) if _fresh2 else uia_count
+                except Exception:
+                    pass
+                print(f"[halo] second-settle scan: {len(all_elements)} elements", flush=True)
+        globals()["_last_step_uia_count"] = uia_count
+        globals()["_last_step_browser_url"] = current_url_now
 
     # ── Agent 2: Executor ───────────────────────────────────────────
     if not guidance_running:
         return
 
+    vision_desc = (
+        current_vision_descriptions[step_idx]
+        if step_idx < len(current_vision_descriptions)
+        else ""
+    )
+    # is_browser_step — tells executor it can use live vision describe on
+    # steps 2+ where the upfront batch description wasn't valid. We know
+    # it's a browser step if we populated any vision description for this
+    # plan (the batch call runs only in browser context).
+    is_browser_step = bool(current_vision_descriptions)
     exec_result = executor.execute(
         step_idx, step_text, target_name, current_app_name, all_elements,
         strict_match=current_routine_is_video,
         recorded_xy=recorded_xy,
+        vision_description=vision_desc,
+        is_browser_step=is_browser_step,
     )
 
     if not guidance_running:
@@ -1097,7 +1666,7 @@ def run_step_with_critic(step_idx: int):
                     click_radius=radius, is_text_input=is_text,
                 ):
                     if guidance_running:
-                        time.sleep(0.4)
+                        time.sleep(0.3)
                         run_step_with_critic(idx + 1)
                 else:
                     if guidance_running:
@@ -1113,24 +1682,39 @@ def run_step_with_critic(step_idx: int):
             threading.Thread(target=_gated_next, daemon=True).start()
         return
 
-    # Element not found — wait for user to click previous step, then retry
-    print(f"[halo] '{target_name}' not found — waiting for you to click...", flush=True)
-    voice_output.speak(f"Click the highlighted element first. Then I'll find {target_name}.")
-
-    for _ in range(25):  # 5 seconds for user to click, check stop every 200ms
-        if not guidance_running:
-            return
-        time.sleep(0.2)
+    # Element not found — one quick retry (0.5s for UI to settle), then give up
+    print(f"[halo] '{target_name}' not found — quick retry...", flush=True)
+    time.sleep(0.5)
 
     if not guidance_running:
         return
 
     # Retry with fresh scan
+    # Show pulsing "locating" feedback so the user knows Halo is working
+    # on this step (especially useful during slow browser vision calls).
+    try:
+        if overlay is not None:
+            overlay.show_loading(f"Locating: {step_text[:50]}")
+    except Exception:
+        pass
+
     all_elements = get_all_elements(current_app_name)
+    vision_desc = (
+        current_vision_descriptions[step_idx]
+        if step_idx < len(current_vision_descriptions)
+        else ""
+    )
+    # is_browser_step — tells executor it can use live vision describe on
+    # steps 2+ where the upfront batch description wasn't valid. We know
+    # it's a browser step if we populated any vision description for this
+    # plan (the batch call runs only in browser context).
+    is_browser_step = bool(current_vision_descriptions)
     exec_result = executor.execute(
         step_idx, step_text, target_name, current_app_name, all_elements,
         strict_match=current_routine_is_video,
         recorded_xy=recorded_xy,
+        vision_description=vision_desc,
+        is_browser_step=is_browser_step,
     )
 
     if not guidance_running:
@@ -1139,45 +1723,52 @@ def run_step_with_critic(step_idx: int):
     if critic_agent.validate(exec_result)["pass"]:
         session_results.append({"step": step_idx, "pass": True})
     else:
-        # Still not found after retry. Before giving up, try a Tavily-backed
-        # web search → feed docs into a fresh planner call → replace the
-        # plan with fresh steps. Only fires once per session to avoid loops.
-        #
-        # IMPORTANT: NEVER run the Tavily heal on routine replays. Routines
-        # are user-recorded workflows — if an element's not found, it's a
-        # UIA scan issue or the user is on a different screen, NOT something
-        # to be "fixed" with generic docs. Tavily heals corrupt routines.
-        global _web_fallback_used_this_session, _routine_heal_used_this_session
-        is_routine_replay = bool(current_routine_name)
-        if is_routine_replay:
-            print(f"[halo] routine replay: skipping Tavily heal (routines are user-recorded, not LLM-planned)", flush=True)
-        if not is_routine_replay and not globals().get("_web_fallback_used_this_session", False) and guidance_running:
-            _web_fallback_used_this_session = True
-            replanned = _try_web_fallback_replan(
-                current_app_name, current_task, target_name
-            )
-            if replanned and guidance_running:
-                print(f"[halo] web fallback produced {len(replanned['steps'])} new steps — replacing plan", flush=True)
-                current_steps[:] = replanned["steps"]
-                current_targets[:] = replanned["target_elements"]
-                voice_output.speak("Let me try a different path.")
-                # Restart from the CURRENT step_idx against the new plan
-                run_step_with_critic(step_idx)
-                return
-
-        # Failed — tell user clearly
-        print(f"[halo] '{target_name}' still not found.", flush=True)
-        overlay.show_step(f"Couldn't find {target_name} — try clicking it manually", 300, 200)
-        voice_output.speak(f"I couldn't find {target_name}. Please try clicking it manually.")
+        # Element not found — skip the web/Tavily detour entirely.
+        # Tell the user we can't see it and advance on ANY click.
+        print(f"[halo] '{target_name}' not found — skipping to next step on any click", flush=True)
+        overlay.show_step(
+            f"I can't see '{target_name}'. Click it yourself and I'll continue.", 300, 200
+        )
+        voice_output.speak(
+            f"I can't see {target_name}. Click on it and I'll move on."
+        )
         session_results.append({"step": step_idx, "pass": False})
         memory.log_event("step_failed", {
             "app_name": current_app_name,
             "element_label": target_name,
-            "reason": "not visible after retry",
+            "reason": "not visible",
         })
+        # Wait for ANY click anywhere, then advance
+        if guidance_running:
+            threading.Thread(
+                target=_wait_any_click_then_advance, args=(step_idx,), daemon=True
+            ).start()
+        return
 
     if guidance_running:
         threading.Timer(STEP_DELAY, lambda idx=step_idx: run_step_with_critic(idx + 1)).start()
+
+
+def _wait_any_click_then_advance(step_idx: int):
+    """Wait for any mouse click anywhere on screen, then advance to the next step.
+    Used when we couldn't find the target and told the user to click it themselves."""
+    from step_watcher import _get_shared_hook
+    hook = _get_shared_hook()
+    hook.last_click_xy = None
+    # Wait up to 20 seconds for a click (user may be reading the screen)
+    for _ in range(200):
+        if not guidance_running:
+            return
+        if hook.last_click_xy is not None:
+            print(f"[halo] got any-click at {hook.last_click_xy} — advancing", flush=True)
+            time.sleep(0.3)
+            if guidance_running:
+                run_step_with_critic(step_idx + 1)
+            return
+        time.sleep(0.1)
+    # Timeout: advance anyway so we don't get stuck
+    if guidance_running:
+        run_step_with_critic(step_idx + 1)
 
 
 def _try_web_fallback_replan(app_name: str, task: str, missing_target: str) -> "dict | None":
@@ -1643,7 +2234,11 @@ def on_command(transcript: str):
     # If guidance is running — FAST local check first, then LLM
     if guidance_running:
         # INSTANT stop check — no API call needed
-        stop_signals = ["stop", "cancel", "quit", "enough", "shut up", "not this"]
+        stop_signals = [
+            "stop", "cancel", "quit", "enough", "shut up", "shut down",
+            "not this", "nevermind", "never mind", "abort", "halt",
+            "shut the fuck", "fuck off", "forget it", "forget that",
+        ]
         skip_signals = ["skip", "next", "move on"]
 
         if any(s in clean for s in stop_signals):
@@ -1674,6 +2269,18 @@ def on_command(transcript: str):
         # Otherwise → ask LLM whether it REPLACES or QUEUES.
         # Runs in background so it never blocks the main voice thread.
         def _classify_and_route(text=transcript):
+            # First pass: LLM-aware stop check. Catches phrasings our regex
+            # missed — "shut the fuck down", "I'm done", "that's enough",
+            # "forget all this", etc. Fast model, ~300ms.
+            try:
+                stop_result = backend.classify_stop(text, "guidance")
+                if stop_result and stop_result.get("is_stop"):
+                    print(f"[halo] LLM stop detected (guidance): '{text}'", flush=True)
+                    stop_session()
+                    return
+            except Exception as e:
+                print(f"[halo] classify_stop failed (guidance): {e}", flush=True)
+
             parsed = backend.parse_command(
                 text, current_app_name,
                 guidance_active=True, current_task=current_task,
@@ -1886,19 +2493,23 @@ def main():
         from sync import RoutineSync
 
         qt_app = QApplication.instance() or QApplication(sys.argv)
+        # Tray icon keeps Halo alive after the main window is closed.
+        # Without this, Qt quits as soon as the last visible window hides.
+        qt_app.setQuitOnLastWindowClosed(False)
 
         # Auth gate — try to restore a cached session first
         auth_client = AuthClient(backend_url=backend.base_url if backend else "http://localhost:3000")
         has_session = auth_client.load_session()
 
+        # Make sync_client accessible from the GUI (module-level attribute)
+        globals()["sync_client"] = None
+
         if has_session:
             print(f"[halo] Signed in as {auth_client.email}", flush=True)
-            # Start sync
             sync_client = RoutineSync(auth_client, memory)
+            globals()["sync_client"] = sync_client
             threading.Thread(target=sync_client.pull_on_launch, daemon=True).start()
-            # Wire sync into memory changes
             memory.on_routine_changed(lambda: _sync_push_all(sync_client))
-            # Go straight to main window
             window = HaloMainWindow(auth_client=auth_client, sync_client=sync_client)
             window.show()
         else:
@@ -1909,6 +2520,7 @@ def main():
                 print(f"[halo] Signed in as {user.get('email', '?')}", flush=True)
                 auth_window.close()
                 sync_client = RoutineSync(auth_client, memory)
+                globals()["sync_client"] = sync_client
                 threading.Thread(target=sync_client.pull_on_launch, daemon=True).start()
                 memory.on_routine_changed(lambda: _sync_push_all(sync_client))
                 main_window = HaloMainWindow(auth_client=auth_client, sync_client=sync_client)

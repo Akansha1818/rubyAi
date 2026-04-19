@@ -42,8 +42,10 @@ class HaloOverlay:
         self.target_y = -100.0
         self.visible = False
         self.is_error = False
+        self.is_loading = False
         self.step_text = ""
         self._pulse_phase = 0.0
+        self._loading_phase = 0.0
         self._thread = None
         self._running = False
 
@@ -159,9 +161,19 @@ class HaloOverlay:
                     if ly + box_h > sh:
                         ly = sh - box_h - 10
 
-                    # Draw pill with alpha onto a sub-surface
+                    # Draw pill with alpha onto a sub-surface.
+                    # Loading: pulse alpha between 140 and 230 for a "thinking"
+                    # effect so user knows Halo is working, not stuck.
                     pill = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
-                    pill_color = (220, 50, 50, 230) if self.is_error else self.BRAND_COLOR_ALPHA
+                    if self.is_error:
+                        pill_color = (220, 50, 50, 230)
+                    elif self.is_loading:
+                        self._loading_phase += 0.08
+                        alpha = int(170 + 60 * math.sin(self._loading_phase))
+                        r, g, b = self.BRAND_COLOR
+                        pill_color = (r, g, b, alpha)
+                    else:
+                        pill_color = self.BRAND_COLOR_ALPHA
                     pygame.draw.rect(
                         pill,
                         pill_color,
@@ -227,6 +239,7 @@ class HaloOverlay:
         self.step_text = label
         self.visible = True
         self.is_error = False
+        self.is_loading = False
 
     def show_step(self, text: str, x: float, y: float):
         self.step_text = text
@@ -234,8 +247,21 @@ class HaloOverlay:
         self.target_y = y
         self.visible = True
 
+    def show_loading(self, text: str = "Locating the element..."):
+        """Show a pulsing orange pill near the current cursor position
+        while Halo is finding the target element. Lets the user know
+        Halo is working instead of stuck."""
+        self.is_loading = True
+        self.is_error = False
+        self.step_text = text
+        self.visible = True
+
+    def clear_loading(self):
+        self.is_loading = False
+
     def show_error(self, message: str):
         self.is_error = True
+        self.is_loading = False
         self.step_text = message
         self.visible = True
         threading.Timer(3.0, self._clear_error).start()
@@ -246,6 +272,7 @@ class HaloOverlay:
     def hide_cursor(self):
         self.visible = False
         self.step_text = ""
+        self.is_loading = False
 
     def run(self):
         self.start()
