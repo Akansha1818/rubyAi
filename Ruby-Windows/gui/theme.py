@@ -1,4 +1,4 @@
-"""Color and typography tokens for Halo's Wispr Flow-inspired theme.
+"""Color and typography tokens for Ruby's Wispr Flow-inspired theme.
 
 Single source of truth for all visual constants. Both light and dark
 palettes live here; `get_qss()` builds the stylesheet at runtime so

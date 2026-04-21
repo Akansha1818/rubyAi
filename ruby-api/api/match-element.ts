@@ -5,7 +5,7 @@ import { validateRequest } from "../lib/validate";
 /**
  * POST /api/match-element
  *
- * Called by Halo's strict element matcher (used for video-learned routine
+ * Called by Ruby's strict element matcher (used for video-learned routine
  * replay) when the local fast-path fails to find a confident match. The
  * LLM picks the best candidate by INDEX from a short list — returning an
  * index rather than free-form text prevents hallucination.

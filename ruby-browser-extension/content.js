@@ -1,10 +1,10 @@
-// Halo Browser Extension — Content Script
+// Ruby Browser Extension — Content Script
 //
 // Scans the current page (including shadow DOM + iframes) for visible
 // interactive elements, converts their positions to PHYSICAL screen pixels
-// (so Halo's cursor can target them accurately on Retina / high-DPI displays),
+// (so Ruby's cursor can target them accurately on Retina / high-DPI displays),
 // and hands them off to the background service worker — which forwards
-// everything to the Halo desktop app over http://127.0.0.1:48833.
+// everything to the Ruby desktop app over http://127.0.0.1:48833.
 //
 // The content script does NOT fetch directly — all network goes through the
 // service worker to avoid content-script CORS and keep network code in one
@@ -14,8 +14,8 @@
   "use strict";
 
   // Don't double-register inside the same frame
-  if (window.__halo_content_installed) return;
-  window.__halo_content_installed = true;
+  if (window.__ruby_content_installed) return;
+  window.__ruby_content_installed = true;
 
   // ── Element scanning ─────────────────────────────────────────────
 
@@ -80,7 +80,7 @@
    *
    * IMPORTANT: we send coordinates in the SAME coordinate space that the
    * desktop app uses for `SetCursorPos`. On Windows, that's "logical"
-   * CSS-style pixels when the app is DPI-aware (Halo is). Multiplying by
+   * CSS-style pixels when the app is DPI-aware (Ruby is). Multiplying by
    * devicePixelRatio used to double the offset on high-DPI displays and
    * landed the cursor ~100-300px to the right of the real element.
    *
@@ -206,7 +206,7 @@
         }
       }
     } catch (e) {
-      console.debug("[Halo content] scan partial:", e && e.message);
+      console.debug("[Ruby content] scan partial:", e && e.message);
     }
 
     return elements;
@@ -222,7 +222,7 @@
   function sendToWorker(elements) {
     try {
       const msg = {
-        type: "HALO_ELEMENTS",
+        type: "RUBY_ELEMENTS",
         elements,
         url: location.href,
         pageTitle: document.title,
@@ -274,14 +274,14 @@
     });
 
     // Lightweight heartbeat — only fires when the tab is visible.
-    // Keeps Halo's view fresh without hammering background tabs.
+    // Keeps Ruby's view fresh without hammering background tabs.
     setInterval(function () { maybeScan(); }, 3000);
   }
 
   // ── On-demand scan from the SW (includes iframes) ───────────────
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-    if (msg && msg.type === "HALO_SCAN_NOW") {
+    if (msg && msg.type === "RUBY_SCAN_NOW") {
       const elements = scan();
       try { sendResponse({ elements, frame: IS_TOP ? "top" : "iframe" }); } catch (e) {}
       // Also forward fresh results for the cache
@@ -291,7 +291,7 @@
   });
 
   // Expose a tiny debug API on the page console
-  window.__halo_debug = {
+  window.__ruby_debug = {
     lastScan: function () { return scan(); },
     lastCount: function () { return lastElementCount; },
   };

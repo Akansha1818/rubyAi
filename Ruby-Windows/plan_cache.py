@@ -3,7 +3,7 @@
 Key: (app_name, normalized task phrase)
 Value: {steps: list[str], target_elements: list[str], updated_at: float}
 
-Persists to %APPDATA%\\Halo\\plan_cache.json (cross-platform via sys.platform branch).
+Persists to %APPDATA%\\Ruby\\plan_cache.json (cross-platform via sys.platform branch).
 """
 
 import json
@@ -20,7 +20,7 @@ def _cache_path() -> str:
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     else:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
-    return os.path.join(base, "Halo", "plan_cache.json")
+    return os.path.join(base, "Ruby", "plan_cache.json")
 
 
 def _normalize_task(task: str) -> str:

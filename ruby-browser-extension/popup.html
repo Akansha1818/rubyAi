@@ -2,22 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Halo</title>
+  <title>Ruby</title>
   <style>
     :root {
-      --halo-orange: #F56A3C;
-      --halo-bg: #0F0F12;
-      --halo-fg: #FFFFFF;
-      --halo-muted: #8A8A92;
-      --halo-green: #3DDC84;
-      --halo-red: #E94F37;
+      --ruby-orange: #F56A3C;
+      --ruby-bg: #0F0F12;
+      --ruby-fg: #FFFFFF;
+      --ruby-muted: #8A8A92;
+      --ruby-green: #3DDC84;
+      --ruby-red: #E94F37;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 260px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Text", sans-serif;
-      background: var(--halo-bg);
-      color: var(--halo-fg);
+      background: var(--ruby-bg);
+      color: var(--ruby-fg);
       font-size: 13px;
       line-height: 1.4;
     }
@@ -26,7 +26,7 @@
       font-size: 18px;
       font-weight: 600;
       letter-spacing: -0.02em;
-      color: var(--halo-orange);
+      color: var(--ruby-orange);
       margin-bottom: 12px;
     }
     .status-row {
@@ -43,16 +43,16 @@
       height: 10px;
       border-radius: 50%;
       flex-shrink: 0;
-      background: var(--halo-muted);
+      background: var(--ruby-muted);
       box-shadow: 0 0 0 3px rgba(138, 138, 146, 0.2);
       transition: all 0.2s;
     }
     .dot.connected {
-      background: var(--halo-green);
+      background: var(--ruby-green);
       box-shadow: 0 0 0 3px rgba(61, 220, 132, 0.2);
     }
     .dot.disconnected {
-      background: var(--halo-red);
+      background: var(--ruby-red);
       box-shadow: 0 0 0 3px rgba(233, 79, 55, 0.2);
     }
     .status-label {
@@ -61,13 +61,13 @@
     }
     .stat {
       font-size: 11px;
-      color: var(--halo-muted);
+      color: var(--ruby-muted);
       padding: 4px 0;
     }
-    .stat span { color: var(--halo-fg); }
+    .stat span { color: var(--ruby-fg); }
     button {
       width: 100%;
-      background: var(--halo-orange);
+      background: var(--ruby-orange);
       color: #fff;
       border: 0;
       padding: 10px 14px;
@@ -82,18 +82,18 @@
     button:active { opacity: 0.8; }
     button.secondary {
       background: rgba(255, 255, 255, 0.06);
-      color: var(--halo-fg);
+      color: var(--ruby-fg);
     }
     .hint {
       font-size: 11px;
-      color: var(--halo-muted);
+      color: var(--ruby-muted);
       margin-top: 10px;
       line-height: 1.5;
     }
     .endpoint {
       font-family: "SF Mono", Consolas, monospace;
       font-size: 10px;
-      color: var(--halo-muted);
+      color: var(--ruby-muted);
       margin-top: 2px;
       word-break: break-all;
     }
@@ -101,7 +101,7 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>Halo</h1>
+    <h1>Ruby</h1>
 
     <div class="status-row">
       <div id="dot" class="dot"></div>
@@ -116,7 +116,7 @@
     <button id="refreshBtn" class="secondary">Refresh status</button>
 
     <div class="hint" id="hint">
-      Start the Halo desktop app to connect.
+      Start the Ruby desktop app to connect.
     </div>
   </div>
   <script src="popup.js"></script>

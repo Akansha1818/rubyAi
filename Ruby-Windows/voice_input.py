@@ -1,7 +1,7 @@
 """Voice input — microphone capture + VAD + cloud transcription via Groq.
 
 Whisper used to run locally via faster-whisper. Now all transcription is
-routed through halo-api's /api/transcribe endpoint which calls Groq's
+routed through ruby-api's /api/transcribe endpoint which calls Groq's
 whisper-large-v3 with a rotating key pool. Faster, more accurate, no
 gigabyte model download, no CPU burn during transcription.
 """
@@ -32,14 +32,14 @@ class VoiceInputManager:
     """Manages always-on microphone listening with wake word detection.
 
     Audio is captured locally, packaged into a WAV, and POSTed to the
-    Halo backend which forwards it to Groq Whisper.
+    Ruby backend which forwards it to Groq Whisper.
     """
 
     SAMPLE_RATE = 16000
     CHANNELS = 1
     FRAME_DURATION_MS = 30  # webrtcvad frame size
     FRAME_SIZE = int(SAMPLE_RATE * FRAME_DURATION_MS / 1000)
-    WAKE_PHRASE = "halo"
+    WAKE_PHRASE = "ruby"
     SILENCE_TIMEOUT = 1.5  # seconds of silence before ending command — long enough to survive "um" pauses
 
     # Class-level flag — set to True by app.py during exclusive modes
@@ -157,7 +157,7 @@ class VoiceInputManager:
         PREROLL_FRAMES = int(0.6 * self.SAMPLE_RATE / self.FRAME_SIZE)
         preroll = _deque(maxlen=PREROLL_FRAMES)
 
-        print(f"[voice] Mic stream started. Say 'Halo' followed by a command.", flush=True)
+        print(f"[voice] Mic stream started. Say 'Ruby' followed by a command.", flush=True)
 
         while self._running:
             try:
@@ -263,13 +263,13 @@ class VoiceInputManager:
                 self.on_command(text.strip())
             return
 
-        wake_match = re.search(r'\b(halo|hello|hey halo|hey hello)\b', text_lower)
+        wake_match = re.search(r'\b(ruby|hey ruby)\b', text_lower)
 
         if not wake_match:
             return
 
         self.session_active = True
-        print("[voice] Session activated — no need to say Halo again.", flush=True)
+        print("[voice] Session activated — no need to say Ruby again.", flush=True)
 
         command_start = wake_match.end()
         command = text[command_start:].strip().strip(",").strip()
@@ -370,9 +370,9 @@ class VoiceInputManager:
                 prompt_norm = init_prompt.lower().strip().rstrip(".,!?")
                 # Critical voice commands must NEVER be filtered as prompt leakage
                 # even if they're short and happen to appear in the Whisper bias prompt.
-                # Otherwise "stop" / "cancel" / "skip" / "halo" get silently dropped.
+                # Otherwise "stop" / "cancel" / "skip" / "ruby" get silently dropped.
                 _critical_commands = {
-                    "stop", "cancel", "skip", "halo", "quit", "shutdown",
+                    "stop", "cancel", "skip", "ruby", "quit", "shutdown",
                     "next", "goodbye", "pause", "mute",
                 }
                 is_critical = text_norm in _critical_commands
@@ -393,9 +393,9 @@ class VoiceInputManager:
                 import re as _re
                 word_list = _re.findall(r"[a-zA-Z']+", stripped)
                 # 1. Empty or 1-word transcripts from short clips — drop
-                #    (except "stop" / "cancel" / "halo" which ARE valid)
+                #    (except "stop" / "cancel" / "ruby" which ARE valid)
                 if len(word_list) <= 1:
-                    keep_single = stripped in ("stop", "cancel", "halo", "next", "skip", "quit", "shutdown", "goodbye")
+                    keep_single = stripped in ("stop", "cancel", "ruby", "next", "skip", "quit", "shutdown", "goodbye")
                     if not keep_single:
                         print(f"[voice] dropped too-short transcript: {text!r}", flush=True)
                         return None

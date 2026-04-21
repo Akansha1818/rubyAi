@@ -1,4 +1,4 @@
-# Halo — Windows & Linux Desktop App
+# Ruby — Windows & Linux Desktop App
 
 Electron app with Python sidecar for voice-driven AI cursor guidance.
 
@@ -16,7 +16,7 @@ Electron app with Python sidecar for voice-driven AI cursor guidance.
 ## Setup
 
 ```bash
-cd Halo-Windows
+cd Ruby-Windows
 
 # Install Electron dependencies
 npm install
@@ -40,13 +40,13 @@ npm run dev
 # Build Python sidecar binary
 cd python-sidecar
 pip install pyinstaller
-pyinstaller --onefile --name halo-brain main.py
-cp dist/halo-brain.exe ../resources/
+pyinstaller --onefile --name ruby-brain main.py
+cp dist/ruby-brain.exe ../resources/
 cd ..
 
 # Build Electron installer
 npm run build:win
-# Output: build/Halo-Setup.exe
+# Output: build/Ruby-Setup.exe
 ```
 
 ## Build for Linux
@@ -55,34 +55,34 @@ npm run build:win
 # Build Python sidecar binary
 cd python-sidecar
 pip install pyinstaller
-pyinstaller --onefile --name halo-brain main.py
-cp dist/halo-brain ../resources/
+pyinstaller --onefile --name ruby-brain main.py
+cp dist/ruby-brain ../resources/
 cd ..
 
 # Build Electron AppImage + .deb
 npm run build:linux
-# Output: build/Halo.AppImage, build/halo.deb
+# Output: build/Ruby.AppImage, build/ruby.deb
 ```
 
 ## Configuration
 
-The backend URL defaults to `https://halo-api.vercel.app`. Override with:
+The backend URL defaults to `https://ruby-api.vercel.app`. Override with:
 
 ```bash
-HALO_BACKEND_URL=http://localhost:3000 npm run dev
+RUBY_BACKEND_URL=http://localhost:3000 npm run dev
 ```
 
 ## Voice Commands
 
 | Command | Action |
 |---------|--------|
-| "Halo, go to [X]" | Move guide cursor to element X |
-| "Halo, how do I [task]" | Step-by-step guidance mode |
-| "Halo, next step" | Advance to next step |
-| "Halo, stop" | Hide guide cursor |
-| "Halo, retry" | Retake screenshot and retry |
-| "Halo, where is [X]" | Same as "go to" |
-| "Halo, what's on screen" | AI describes visible UI elements |
+| "Ruby, go to [X]" | Move guide cursor to element X |
+| "Ruby, how do I [task]" | Step-by-step guidance mode |
+| "Ruby, next step" | Advance to next step |
+| "Ruby, stop" | Hide guide cursor |
+| "Ruby, retry" | Retake screenshot and retry |
+| "Ruby, where is [X]" | Same as "go to" |
+| "Ruby, what's on screen" | AI describes visible UI elements |
 
 ## Linux Notes
 

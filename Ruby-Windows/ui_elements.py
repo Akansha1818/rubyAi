@@ -254,6 +254,61 @@ def _rank_clickable(el: dict) -> int:
     return 1
 
 
+# Explicit alias table for common Office/Web ribbon commands that UIA
+# labels differently than the planner says. User-provided in §61 — a
+# whitelist is more precise than generic suffix/prefix rules alone.
+_TARGET_ALIASES = {
+    "table":    ["table", "tables", "insert table", "table split button", "add table"],
+    "tables":   ["tables", "table", "insert table", "table split button"],
+    "picture":  ["picture", "pictures", "insert picture", "insert pictures", "insert pictures split button"],
+    "pictures": ["pictures", "picture", "insert picture", "insert pictures", "insert pictures split button"],
+    "chart":    ["chart", "charts", "insert chart"],
+    "icon":     ["icon", "icons", "insert icon", "insert icons"],
+    "icons":    ["icons", "icon", "insert icon", "insert icons"],
+    "shapes":   ["shapes", "shape", "insert shape", "insert shapes"],
+    "shape":    ["shape", "shapes", "insert shape", "insert shapes"],
+    "link":     ["link", "hyperlink", "insert link", "insert hyperlink"],
+    "hyperlink":["hyperlink", "link", "insert hyperlink", "insert link"],
+    "header":   ["header", "insert header", "header & footer"],
+    "footer":   ["footer", "insert footer", "header & footer"],
+    "comment":  ["comment", "new comment", "insert comment"],
+    "equation": ["equation", "insert equation", "equation split button"],
+    "textbox":  ["text box", "textbox", "insert text box"],
+    "text box": ["text box", "textbox", "insert text box"],
+    "file":     ["file", "file tab"],
+    "home":     ["home", "home tab"],
+    "insert":   ["insert", "insert tab"],
+    "layout":   ["layout", "page layout", "layout tab"],
+    "design":   ["design", "design tab"],
+    "view":     ["view", "view tab"],
+}
+
+
+def _expand_target_variants(target: str) -> list:
+    """Return a list of label variants to try when the exact target doesn't
+    match. Uses the explicit _TARGET_ALIASES table first, then falls back
+    to generic rules (plural/singular + action prefixes).
+    """
+    t = target.strip()
+    if not t:
+        return []
+    low = t.lower()
+
+    # 1. Explicit alias table — most reliable
+    if low in _TARGET_ALIASES:
+        return _TARGET_ALIASES[low]
+
+    # 2. Generic rules for everything else
+    variants = [t]
+    if low.endswith("s") and len(low) > 3:
+        variants.append(t[:-1])  # "Pictures" → "Picture"
+    else:
+        variants.append(t + "s")  # "Table" → "Tables"
+    for prefix in ("Insert ", "Add ", "New ", "Create "):
+        variants.append(prefix + t)
+    return variants
+
+
 def _find_loose(target_lower: str, elements: list[dict]) -> dict | None:
     """Original loose matcher — permissive substring/overlap scoring."""
     # Pass 1: exact match — prefer clickable controls over containers.
@@ -264,6 +319,20 @@ def _find_loose(target_lower: str, elements: list[dict]) -> dict | None:
     if exact_matches:
         exact_matches.sort(key=_rank_clickable, reverse=True)
         return exact_matches[0]
+
+    # Pass 1.5: try common variants (plural/singular/prefixed) as exact matches
+    # before falling through to substring fuzzy scoring. Catches cases like
+    # target="Table" where Word's ribbon labels the button "Tables" or
+    # "Insert Table".
+    for variant in _expand_target_variants(target_lower):
+        vlow = variant.lower().strip()
+        if vlow == target_lower:
+            continue
+        variant_matches = [el for el in elements
+                           if el["label"].lower().strip() == vlow]
+        if variant_matches:
+            variant_matches.sort(key=_rank_clickable, reverse=True)
+            return variant_matches[0]
 
     if len(target_lower) < 4:
         return None

@@ -97,7 +97,7 @@ class _GeneralPage(QWidget):
         title.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 26px;")
         layout.addWidget(title)
         layout.addSpacing(12)
-        info = QLabel("General settings for Halo.")
+        info = QLabel("General settings for Ruby.")
         info.setStyleSheet("color: #7A7268; font-size: 13px;")
         layout.addWidget(info)
         layout.addStretch(1)
@@ -327,7 +327,7 @@ class SettingsModal(QDialog):
         sl.addStretch(1)
 
         # Version
-        ver = QLabel("Halo v1.0.0")
+        ver = QLabel("Ruby v1.0.0")
         ver.setStyleSheet("color: #B8B0A3; font-size: 11px; padding: 8px 16px;")
         sl.addWidget(ver)
 

@@ -9,10 +9,10 @@ __pycache__/
 *.pyc
 .vercel/
 
-# Halo local state — never commit
+# Ruby local state — never commit
 knowledge_base.json
 cookies.txt
-halo_run.log
+ruby_run.log
 *.log
 
 # OS cruft
@@ -27,8 +27,8 @@ Thumbs.db
 
 # Temp / build artifacts
 *.spec
-halo_video_*/
-halo_audio_*/
+ruby_video_*/
+ruby_audio_*/
 .pytest_cache/
 
 # Python venv

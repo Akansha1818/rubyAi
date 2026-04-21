@@ -3,17 +3,17 @@ name: Build & Deploy Backend API
 on:
   push:
     branches: [main]
-    paths: ['halo-api/**']
+    paths: ['ruby-api/**']
   pull_request:
     branches: [main]
-    paths: ['halo-api/**']
+    paths: ['ruby-api/**']
 
 jobs:
   build:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: halo-api
+        working-directory: ruby-api
 
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-          cache-dependency-path: halo-api/package-lock.json
+          cache-dependency-path: ruby-api/package-lock.json
 
       - run: npm install
       - run: npx tsc --noEmit
@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: halo-api
+        working-directory: ruby-api
 
     steps:
       - uses: actions/checkout@v4

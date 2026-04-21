@@ -1,24 +1,24 @@
-# Halo
+# Ruby
 
-Voice-driven desktop assistant. User says *"Halo, add a table in Word"* — Halo scans the UI, plans steps via LLM, points a glowing orange cursor at each element, waits for the user to click, then advances.
+Voice-driven desktop assistant. User says *"Ruby, add a table in Word"* — Ruby scans the UI, plans steps via LLM, points a glowing orange cursor at each element, waits for the user to click, then advances.
 
 Also learns routines from:
-- **Recording** the user's clicks (*"Halo, record my figma routine"*)
-- **Watching YouTube tutorials** (*"Halo, watch this tutorial and save it as my export flow"*)
+- **Recording** the user's clicks (*"Ruby, record my figma routine"*)
+- **Watching YouTube tutorials** (*"Ruby, watch this tutorial and save it as my export flow"*)
 
-Replays routines hands-free (*"Halo, do my figma routine"*).
+Replays routines hands-free (*"Ruby, do my figma routine"*).
 
 ## Status
 
-- **Windows** — working. All features implemented in [Halo-Windows/](Halo-Windows/).
+- **Windows** — working. All features implemented in [Ruby-Windows/](Ruby-Windows/).
 - **macOS** — not started. See [MAC_PORT_BRIEF.md](MAC_PORT_BRIEF.md) for the handoff plan.
-- **Backend** — TypeScript Express server in [halo-api/](halo-api/), shared between platforms.
+- **Backend** — TypeScript Express server in [ruby-api/](ruby-api/), shared between platforms.
 
 ## Architecture
 
 ```
-Halo/
-├── Halo-Windows/           # Python desktop client (Windows)
+Ruby/
+├── Ruby-Windows/           # Python desktop client (Windows)
 │   ├── app.py              # Main orchestrator
 │   ├── ui_elements.py      # UI Automation (pywinauto)
 │   ├── overlay.py          # Transparent cursor overlay (pygame + Win32)
@@ -28,9 +28,9 @@ Halo/
 │   ├── agents/             # 5 agents: planner, executor, critic, memory, search
 │   └── requirements.txt
 │
-├── Halo-Mac/               # (To be created — see MAC_PORT_BRIEF.md)
+├── Ruby-Mac/               # (To be created — see MAC_PORT_BRIEF.md)
 │
-├── halo-api/               # TypeScript backend (Express + Groq + Gemini)
+├── ruby-api/               # TypeScript backend (Express + Groq + Gemini)
 │   ├── server.ts
 │   ├── api/
 │   │   ├── parse-command.ts     # Voice command → intent
@@ -50,13 +50,13 @@ Halo/
 
 1. **Clone the repo**
    ```
-   git clone https://github.com/YOUR_USERNAME/halo.git
-   cd halo
+   git clone https://github.com/YOUR_USERNAME/ruby.git
+   cd ruby
    ```
 
 2. **Set up the backend**
    ```
-   cd halo-api
+   cd ruby-api
    cp .env.example .env
    # edit .env and add your Groq + Gemini keys
    npm install
@@ -64,7 +64,7 @@ Halo/
 
 3. **Set up the Windows client**
    ```
-   cd ../Halo-Windows
+   cd ../Ruby-Windows
    pip install -r requirements.txt
    pip install yt-dlp imageio-ffmpeg
    ```
@@ -72,16 +72,16 @@ Halo/
 4. **Run it** (in two terminals)
    ```
    # terminal 1 — backend
-   cd halo-api
+   cd ruby-api
    npx tsx server.ts
 
-   # terminal 2 — Halo client
-   cd Halo-Windows
+   # terminal 2 — Ruby client
+   cd Ruby-Windows
    python -u app.py
    ```
 
 5. **Try it**
-   Say: *"Halo, help me insert a table in Word"*
+   Say: *"Ruby, help me insert a table in Word"*
 
 ## Setup — macOS
 

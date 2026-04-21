@@ -23,7 +23,7 @@ import { groq } from "../lib/groq";
  * Response:
  *   { target_element: string, confidence: number }
  *
- * The target_element is a short UI label (1-3 words) matching what Halo's
+ * The target_element is a short UI label (1-3 words) matching what Ruby's
  * find_element_by_name() will look up in the live UI at replay time.
  * Confidence is 0.0-1.0 — callers can drop low-confidence results.
  */

@@ -1,4 +1,4 @@
-"""HTTP client for the Halo backend proxy."""
+"""HTTP client for the Ruby backend proxy."""
 
 import json
 import os
@@ -7,14 +7,14 @@ import requests
 
 # Backend URL — configurable via environment variable
 BACKEND_URL = os.environ.get(
-    "HALO_BACKEND_URL", "http://localhost:3000"
+    "RUBY_BACKEND_URL", "http://localhost:3000"
 )
 
 TIMEOUT = 8  # seconds — fail fast
 
 
 class BackendClient:
-    """Sends requests to the Halo backend proxy."""
+    """Sends requests to the Ruby backend proxy."""
 
     def __init__(self, base_url: str = BACKEND_URL):
         self.base_url = base_url.rstrip("/")
@@ -119,6 +119,22 @@ class BackendClient:
             "narration_context": narration_context,
             "app_name": app_name,
         })
+
+    def get_target_aliases(self, target: str, app_name: str) -> list:
+        """POST /api/target-aliases — ask the backend LLM for 3–6 common
+        UI label variants a given target might appear as. Used to expand
+        one target into multiple candidate exact matches before fuzzy
+        scoring. Returns a list of strings; never raises.
+        """
+        try:
+            resp = self._post("/api/target-aliases", {
+                "target": target, "app_name": app_name,
+            })
+            aliases = resp.get("aliases", []) if isinstance(resp, dict) else []
+            return [a for a in aliases if isinstance(a, str) and a.strip()]
+        except Exception as e:
+            print(f"[backend] get_target_aliases failed: {e}", flush=True)
+            return []
 
     def describe_elements(self, screenshot_base64: str, steps: list, app_name: str = "") -> dict:
         """POST /api/describe-elements — ONE vision call returns rich

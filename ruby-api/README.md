@@ -1,6 +1,6 @@
-# Halo API — Backend Proxy
+# Ruby API — Backend Proxy
 
-Backend proxy between the Halo desktop app and Groq API. Deployed on Vercel.
+Backend proxy between the Ruby desktop app and Groq API. Deployed on Vercel.
 
 ## Endpoints
 
@@ -13,7 +13,7 @@ Backend proxy between the Halo desktop app and Groq API. Deployed on Vercel.
 ## Setup
 
 ```bash
-cd halo-api
+cd ruby-api
 npm install
 ```
 

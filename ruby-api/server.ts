@@ -14,10 +14,15 @@ import transcribe from "./api/transcribe";
 import searchWeb from "./api/search-web";
 import matchElement from "./api/match-element";
 import describeElements from "./api/describe-elements";
+import targetAliases from "./api/target-aliases";
 
 // Auth endpoints
 import authSignin from "./api/auth/signin";
 import authSignup from "./api/auth/signup";
+import authVerifyOtp from "./api/auth/verify-otp";
+import authResendOtp from "./api/auth/resend-otp";
+import authForgotPassword from "./api/auth/forgot-password";
+import authResetPassword from "./api/auth/reset-password";
 import authRefresh from "./api/auth/refresh";
 import authMe from "./api/auth/me";
 import authOauthStart from "./api/auth/oauth-start";
@@ -30,8 +35,12 @@ import routinesDelete from "./api/routines/delete";
 
 // Auth middleware
 import { requireAuth } from "./lib/auth";
+import { authRateLimit } from "./lib/auth-ratelimit";
 
 const app = express();
+// Behind Vercel / other proxies — trust the first hop so x-forwarded-for
+// yields the real client IP (needed by the auth rate limiter).
+app.set("trust proxy", 1);
 // Audio uploads (base64 wav/mp3) can be 1-5 MB for short commands. Tutorial
 // videos compressed to 32kbps opus are ~1 MB/min, base64 adds ~33% overhead.
 // A 30-minute tutorial is ~40 MB base64. Cap at 60 MB to give headroom.
@@ -46,7 +55,7 @@ app.use((_req, res, next) => {
 });
 
 app.get("/", (_req, res) => {
-  res.json({ status: "ok", name: "Halo API", endpoints: ["/api/vision", "/api/steps", "/api/parse-command", "/api/auth/signin", "/api/routines/list"] });
+  res.json({ status: "ok", name: "Ruby API", endpoints: ["/api/vision", "/api/steps", "/api/parse-command", "/api/auth/signin", "/api/routines/list"] });
 });
 
 // ── Existing (no auth required) ──────────────────────────────────
@@ -62,12 +71,17 @@ app.post("/api/transcribe", transcribe as any);
 app.post("/api/search-web", searchWeb as any);
 app.post("/api/match-element", matchElement as any);
 app.post("/api/describe-elements", describeElements as any);
+app.post("/api/target-aliases", targetAliases as any);
 
 // ── Auth (public) ─────────────────────────────────────────────────
-app.post("/api/auth/signin", authSignin as any);
-app.post("/api/auth/signup", authSignup as any);
+app.post("/api/auth/signin", authRateLimit("signin"), authSignin as any);
+app.post("/api/auth/signup", authRateLimit("signup"), authSignup as any);
+app.post("/api/auth/verify-otp", authRateLimit("verify-otp"), authVerifyOtp as any);
+app.post("/api/auth/resend-otp", authRateLimit("resend-otp"), authResendOtp as any);
+app.post("/api/auth/forgot-password", authRateLimit("forgot-password"), authForgotPassword as any);
+app.post("/api/auth/reset-password", authRateLimit("reset-password"), authResetPassword as any);
 app.post("/api/auth/refresh", authRefresh as any);
-app.get("/api/auth/oauth/start", authOauthStart as any);
+app.get("/api/auth/oauth/start", authRateLimit("oauth-start"), authOauthStart as any);
 app.get("/api/auth/oauth/callback", authOauthCallback as any);
 
 // ── Auth (protected) ──────────────────────────────────────────────
@@ -80,5 +94,5 @@ app.post("/api/routines/delete", requireAuth as any, routinesDelete as any);
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Halo API running on http://localhost:${PORT}`);
+  console.log(`Ruby API running on http://localhost:${PORT}`);
 });

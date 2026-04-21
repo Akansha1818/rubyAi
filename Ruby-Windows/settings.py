@@ -1,4 +1,4 @@
-"""Halo user settings — persisted to %APPDATA%\\Halo\\settings.json.
+"""Ruby user settings — persisted to %APPDATA%\\Ruby\\settings.json.
 
 Single source of truth for all runtime-tunable knobs (mic sensitivity,
 TTS voice, click radius, vision toggle, theme, etc.). Subsystems read
@@ -50,7 +50,7 @@ def _get_settings_path() -> str:
         base = os.environ.get(
             "XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config")
         )
-    return os.path.join(base, "Halo", "settings.json")
+    return os.path.join(base, "Ruby", "settings.json")
 
 
 class _Settings:

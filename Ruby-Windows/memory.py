@@ -15,7 +15,7 @@ def _get_kb_path() -> str:
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     else:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
-    return os.path.join(base, "Halo", "knowledge_base.json")
+    return os.path.join(base, "Ruby", "knowledge_base.json")
 
 
 def _get_resolution() -> str:

@@ -3,7 +3,7 @@
 import re as _re
 from memory import MemoryStore
 from ui_elements import find_element_by_name
-from overlay import HaloOverlay
+from overlay import RubyOverlay
 from voice_output import VoiceOutputManager
 from backend_client import BackendClient
 from screen_capture import grab_screen_b64
@@ -20,6 +20,40 @@ _STEP_HINT_STOPWORDS = {
     # often the real target hint, so DON'T stopword them).
     "text", "value", "it", "here", "there",
 }
+
+
+_CLICKABLE_UIA_TYPES_FOR_SNAP = {
+    "Button", "ButtonControl", "SplitButton", "SplitButtonControl",
+    "MenuItem", "MenuItemControl", "TabItem", "TabItemControl",
+    "Hyperlink", "HyperlinkControl", "CheckBox", "CheckBoxControl",
+    "RadioButton", "RadioButtonControl", "ListItem", "ListItemControl",
+    "ToolBar", "ToolBarControl",
+}
+
+
+def _find_nearby_clickable(x: int, y: int, elements: list, radius: int = 60) -> dict | None:
+    """When vision lands on a decorative label (StaticText, etc.), scan the
+    UIA element list for a clickable control within `radius` pixels and
+    return the closest one. Desktop apps only — used to recover from
+    vision hitting ribbon row labels instead of the actual button.
+    """
+    best = None
+    best_dist = radius + 1
+    for el in elements:
+        el_type = (el.get("type") or "").strip()
+        is_clickable = (
+            el_type in _CLICKABLE_UIA_TYPES_FOR_SNAP
+            or any(k in el_type for k in ("Button", "Menu", "Tab", "Link", "Item"))
+        )
+        if not is_clickable:
+            continue
+        ex, ey = el.get("x", -9999), el.get("y", -9999)
+        dx, dy = ex - x, ey - y
+        dist = (dx * dx + dy * dy) ** 0.5
+        if dist < best_dist:
+            best_dist = dist
+            best = el
+    return best
 
 
 def _target_plausible_in_scan(target: str, elements: list) -> bool:
@@ -128,7 +162,7 @@ def _extract_label_from_description(desc: str, step_hint: str = "") -> str:
 class ExecutorAgent:
     """Flow: Find element → Speak instruction → Move cursor."""
 
-    def __init__(self, overlay: HaloOverlay, voice: VoiceOutputManager,
+    def __init__(self, overlay: RubyOverlay, voice: VoiceOutputManager,
                  memory: MemoryStore, backend: BackendClient | None = None):
         self.overlay = overlay
         self.voice = voice
@@ -348,8 +382,8 @@ class ExecutorAgent:
                     flush=True,
                 )
             else:
-                # UI Automation lookup — strict mode uses whole-word
-                # matching + LLM fallback for video routines.
+                # Try the fast generic matcher first (exact → variant →
+                # fuzzy). Handles 80%+ of cases in ~20ms.
                 matched = find_element_by_name(
                     target_name,
                     all_elements,
@@ -358,6 +392,50 @@ class ExecutorAgent:
                     app_name=app_name,
                     context=step_text,
                 )
+
+                # DYNAMIC ALIAS FALLBACK: if the fast matcher missed, ask
+                # the backend LLM for app-specific label variants
+                # (cached forever per app+target). Try each as exact match.
+                # Catches UIA labels like "Insert Pictures Split Button"
+                # that neither exact nor fuzzy matching would find for
+                # target "Pictures". Only fires on miss → no cost when
+                # the fast path works.
+                if matched is None and not strict_match and self.backend:
+                    try:
+                        from alias_cache import alias_cache as _ac
+                        aliases = _ac.get(app_name, target_name)
+                        if not aliases:
+                            aliases = self.backend.get_target_aliases(
+                                target_name, app_name,
+                            )
+                            if aliases:
+                                _ac.set(app_name, target_name, aliases)
+                        if aliases:
+                            print(
+                                f"[executor] fast miss — trying LLM aliases: {aliases[:6]}",
+                                flush=True,
+                            )
+                            for alias in aliases:
+                                alias_l = alias.lower().strip()
+                                if not alias_l or alias_l == target_name.lower():
+                                    continue
+                                hits = [
+                                    el for el in all_elements
+                                    if (el.get("label") or "").lower().strip() == alias_l
+                                ]
+                                if hits:
+                                    from ui_elements import _rank_clickable
+                                    hits.sort(key=_rank_clickable, reverse=True)
+                                    matched = hits[0]
+                                    print(
+                                        f"[executor] alias HIT '{alias}' → "
+                                        f"({matched.get('x')},{matched.get('y')}) "
+                                        f"'{matched.get('label')}'",
+                                        flush=True,
+                                    )
+                                    break
+                    except Exception as _e:
+                        print(f"[executor] alias expansion skipped: {_e}", flush=True)
                 if matched:
                     matched_label = matched.get("label", "") or ""
                     # Reject obviously-junk matches: browser tab titles, URLs,
@@ -422,10 +500,35 @@ class ExecutorAgent:
                             vmatch = find_element_by_name(target_name, velems) if velems else None
                             if vmatch:
                                 cx, cy = int(vmatch["x"]), int(vmatch["y"])
-                                # Reject (0,0) and other obviously-junk coordinates
-                                if cx <= 5 and cy <= 5:
-                                    print(f"[executor] vision returned junk coords ({cx},{cy}) — rejecting", flush=True)
+                                # Reject obviously-junk coordinates:
+                                #   (0,0) / near-origin — vision hallucination
+                                #   y < 50 for desktop apps — title bar / chrome
+                                reject_junk = cx <= 5 and cy <= 5
+                                is_browser_app = app_name in ("Brave", "Chrome", "Firefox", "Edge")
+                                reject_titlebar = cy < 50 and not is_browser_app
+                                if reject_junk or reject_titlebar:
+                                    reason = "junk" if reject_junk else "title-bar area"
+                                    print(f"[executor] vision returned {reason} coords ({cx},{cy}) — rejecting", flush=True)
                                 else:
+                                    # Nearby-control recovery: if vision
+                                    # landed on a decorative label, search
+                                    # the UIA scan for a REAL clickable
+                                    # within 60px and snap to that instead.
+                                    # Desktop apps only — browser DOM "near"
+                                    # positions aren't reliable for this.
+                                    if not is_browser_app:
+                                        snapped = _find_nearby_clickable(
+                                            cx, cy, all_elements, radius=60,
+                                        )
+                                        if snapped is not None:
+                                            sx, sy = snapped["x"], snapped["y"]
+                                            slabel = snapped.get("label", "")
+                                            print(
+                                                f"[executor] vision ({cx},{cy}) snapped to nearby clickable "
+                                                f"({sx},{sy}) '{slabel}'",
+                                                flush=True,
+                                            )
+                                            cx, cy = sx, sy
                                     found = True
                                     print(f"[executor] VISION FOUND ({cx}, {cy}) '{vmatch.get('label', target_name)}'", flush=True)
                                     self.memory.log_event("vision_fallback_hit", {
@@ -514,27 +617,56 @@ class ExecutorAgent:
         if self.cancelled:
             return result
 
-        # STEP 2: Speak the instruction (blocking — user hears before cursor moves)
-        # The intro line in app.py already announced whichever step we started on;
-        # don't repeat that one. Every subsequent step gets a "Next, ..." preface.
-        if step_index != self.intro_spoken_index:
-            self.voice.speak_and_wait(f"Next, {step_text}")
+        # STEP 2+3: Speak AND animate cursor in parallel for subsequent steps.
+        # On the intro step (index matches intro_spoken_index), app.py already
+        # spoke the opening line — skip TTS here entirely. On other steps,
+        # run TTS on a background thread while cursor animation starts
+        # immediately. User hears "Next, click X" while watching the cursor
+        # travel to X at the same time — saves ~500ms per step gap.
+        #
+        # We keep strict sequencing inside the thread: find → THEN speak.
+        # The animate is the only thing parallelized with TTS, and only
+        # after the element was verified found.
+        is_intro_step = (step_index == self.intro_spoken_index)
+        import threading as _threading
 
         if self.cancelled:
             return result
 
-        # STEP 3: Move cursor AFTER speaking
+        # STEP 3: Move cursor (now or after speaking depending on intro)
         if found:
-            self.overlay.animate_to(cx, cy, step_text)
+            if is_intro_step:
+                # Intro step keeps strict sequence — cursor moves AFTER
+                # app.py's opening line. No extra TTS here.
+                self.overlay.animate_to(cx, cy, step_text)
+            else:
+                # Parallel: kick TTS on a background thread, animate now
+                _threading.Thread(
+                    target=self.voice.speak,
+                    args=(f"Next, {step_text}",),
+                    daemon=True,
+                ).start()
+                self.overlay.animate_to(cx, cy, step_text)
             result.update({"success": True, "element_found": True, "coordinates": {"x": cx, "y": cy}})
             self.memory.log_event("element_found", {
                 "app_name": app_name, "element_label": target_name,
                 "x": cx, "y": cy,
             })
         elif not target_name:
+            # No specific target — narration-only. Still speak it.
+            if not is_intro_step:
+                _threading.Thread(
+                    target=self.voice.speak,
+                    args=(f"Next, {step_text}",),
+                    daemon=True,
+                ).start()
             self.overlay.show_step(step_text, 300, 200)
             result["success"] = True
         else:
+            # Element wasn't found — log it and (non-intro) speak the
+            # instruction blocking-style so the user has something to act on.
+            if not is_intro_step:
+                self.voice.speak_and_wait(f"Next, {step_text}")
             self.memory.log_event("element_not_found", {
                 "app_name": app_name, "element_label": target_name,
             })

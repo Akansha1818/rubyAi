@@ -1,5 +1,5 @@
 /**
- * Supabase client singletons for the Halo API.
+ * Supabase client singletons for the Ruby API.
  *
  * - `supabaseAdmin`: uses the SERVICE_ROLE key — bypasses RLS.
  *   Used for server-side auth operations (signin, signup, refresh, profile bumps).

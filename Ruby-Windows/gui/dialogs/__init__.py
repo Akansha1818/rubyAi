@@ -1,1 +1,1 @@
-"""Modal dialogs for the Halo GUI."""
+"""Modal dialogs for the Ruby GUI."""

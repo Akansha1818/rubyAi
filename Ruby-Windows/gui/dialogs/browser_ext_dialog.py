@@ -1,7 +1,7 @@
 """Browser extension install prompt.
 
 Fires when the user issues a web-context command in a browser without
-the Halo extension installed. Also exposed as a proactive card in the
+the Ruby extension installed. Also exposed as a proactive card in the
 Help tab so users can install it before they hit a blocking command."""
 
 import webbrowser
@@ -32,7 +32,7 @@ class BrowserExtensionDialog(QDialog):
 
     def __init__(self, parent=None, detected_browser: str | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Halo browser extension")
+        self.setWindowTitle("Ruby browser extension")
         self.setModal(True)
         self.setMinimumWidth(440)
         self._build_ui(detected_browser or "")
@@ -47,9 +47,9 @@ class BrowserExtensionDialog(QDialog):
         layout.addWidget(title)
 
         body = QLabel(
-            "To read the current web page, Halo needs the Halo browser "
+            "To read the current web page, Ruby needs the Ruby browser "
             "extension installed. It's quick — one click to install, and "
-            "Halo will automatically pick up where you left off."
+            "Ruby will automatically pick up where you left off."
         )
         body.setProperty("role", "muted")
         body.setWordWrap(True)

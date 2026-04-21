@@ -1,8 +1,8 @@
 """Vision description cache for browser hybrid-mode steps.
 
-Keyed on (url, step_text) → description. Lets Halo skip the ~700ms
+Keyed on (url, step_text) → description. Lets Ruby skip the ~700ms
 vision call when the user replays a flow on the same page. Cache
-persists across launches in %APPDATA%\\Halo\\vision_cache.json.
+persists across launches in %APPDATA%\\Ruby\\vision_cache.json.
 """
 
 import json
@@ -19,7 +19,7 @@ def _cache_path() -> str:
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     else:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
-    return os.path.join(base, "Halo", "vision_cache.json")
+    return os.path.join(base, "Ruby", "vision_cache.json")
 
 
 def _url_key(url: str) -> str:

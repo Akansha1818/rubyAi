@@ -1,11 +1,11 @@
-"""Halo AuthClient — manages signin, signup, OAuth, and session persistence.
+"""Ruby AuthClient — manages signin, signup, OAuth, and session persistence.
 
 Tokens are stored in the OS credential store:
   - Windows: Credential Manager (via keyring + pywin32-ctypes)
   - macOS:   Keychain (via keyring)
 
 The desktop app never touches Supabase directly — all auth goes
-through halo-api which holds the service-role key.
+through ruby-api which holds the service-role key.
 """
 
 import http.server
@@ -19,7 +19,7 @@ import webbrowser
 import keyring
 import requests
 
-SERVICE_NAME = "halo"
+SERVICE_NAME = "ruby"
 REFRESH_KEY = "refresh_token"
 USER_KEY = "user_json"
 LOGIN_TIMESTAMP_KEY = "login_timestamp"
@@ -31,6 +31,10 @@ class AuthClient:
         self._backend = backend_url.rstrip("/")
         self._access_token: str | None = None
         self._user: dict | None = None
+        # Populated by sign_in_email on failure: one of "", "no_account",
+        # "oauth_only", "wrong_password", "unverified". The auth window
+        # reads this to decide whether to pivot to the OTP screen.
+        self.last_signin_reason: str = ""
 
     # ── Properties ────────────────────────────────────────────────
 
@@ -109,7 +113,10 @@ class AuthClient:
     # ── Email / password ──────────────────────────────────────────
 
     def sign_in_email(self, email: str, password: str) -> tuple[bool, str]:
-        """Returns (ok, error_message)."""
+        """Returns (ok, error_message). For the "unverified" reason the
+        caller should route the user into the OTP screen — check
+        `self.last_signin_reason` == "unverified" after a False result."""
+        self.last_signin_reason = ""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/signin",
@@ -120,12 +127,22 @@ class AuthClient:
             return False, f"Couldn't reach the server: {e}"
 
         if resp.status_code != 200:
-            return False, resp.json().get("error", "Sign in failed")
+            try:
+                body = resp.json()
+            except Exception:
+                body = {}
+            self.last_signin_reason = body.get("reason", "") or ""
+            return False, body.get("error", "Sign in failed")
 
         return self._handle_auth_response(resp.json())
 
-    def sign_up_email(self, email: str, password: str) -> tuple[bool, str]:
-        """Returns (ok, error_message). May include a 'check email' message."""
+    def sign_up_email(self, email: str, password: str) -> tuple[bool, str, bool]:
+        """Returns (ok, error_message, needs_verification).
+
+        When `needs_verification` is True, the account was created but
+        Supabase wants the user to confirm via a 6-digit OTP. The GUI
+        should show the OTP screen; `ok` is False in that case (no
+        session yet), but `error_message` is empty."""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/signup",
@@ -133,15 +150,91 @@ class AuthClient:
                 timeout=15,
             )
         except requests.RequestException as e:
-            return False, f"Couldn't reach the server: {e}"
+            return False, f"Couldn't reach the server: {e}", False
 
         if resp.status_code != 200:
-            return False, resp.json().get("error", "Sign up failed")
+            return False, resp.json().get("error", "Sign up failed"), False
 
         data = resp.json()
+        if data.get("needs_verification"):
+            return False, "", True
+        # Legacy path — old backend used a `message` field
         if data.get("message"):
-            return False, data["message"]  # e.g., "Check your email"
-        return self._handle_auth_response(data)
+            return False, data["message"], False
+        ok, err = self._handle_auth_response(data)
+        return ok, err, False
+
+    def verify_email_otp(self, email: str, token: str) -> tuple[bool, str]:
+        """POST the 6-digit OTP to finish signup. On success the user is
+        signed in and the refresh token is cached in the OS keyring."""
+        try:
+            resp = requests.post(
+                f"{self._backend}/api/auth/verify-otp",
+                json={"email": email, "token": token},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            return False, f"Couldn't reach the server: {e}"
+        if resp.status_code != 200:
+            try:
+                return False, resp.json().get("error", "Invalid code")
+            except Exception:
+                return False, "Invalid code"
+        return self._handle_auth_response(resp.json())
+
+    def forgot_password(self, email: str) -> tuple[bool, str]:
+        """Ask the backend to email a 6-digit recovery code to `email`.
+        Backend always returns 200 for non-enumeration reasons — so
+        `ok` means "email accepted", not "user exists"."""
+        try:
+            resp = requests.post(
+                f"{self._backend}/api/auth/forgot-password",
+                json={"email": email},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            return False, f"Couldn't reach the server: {e}"
+        if resp.status_code != 200:
+            try:
+                return False, resp.json().get("error", "Could not send reset code")
+            except Exception:
+                return False, "Could not send reset code"
+        return True, ""
+
+    def reset_password(self, email: str, token: str, new_password: str) -> tuple[bool, str]:
+        """Verify the recovery code + set the new password in one call.
+        On success the user is signed in and the refresh token is cached."""
+        try:
+            resp = requests.post(
+                f"{self._backend}/api/auth/reset-password",
+                json={"email": email, "token": token, "new_password": new_password},
+                timeout=20,
+            )
+        except requests.RequestException as e:
+            return False, f"Couldn't reach the server: {e}"
+        if resp.status_code != 200:
+            try:
+                return False, resp.json().get("error", "Invalid code or password")
+            except Exception:
+                return False, "Invalid code or password"
+        return self._handle_auth_response(resp.json())
+
+    def resend_email_otp(self, email: str) -> tuple[bool, str]:
+        """Re-send the signup OTP. Returns (ok, error_message)."""
+        try:
+            resp = requests.post(
+                f"{self._backend}/api/auth/resend-otp",
+                json={"email": email},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            return False, f"Couldn't reach the server: {e}"
+        if resp.status_code != 200:
+            try:
+                return False, resp.json().get("error", "Could not resend")
+            except Exception:
+                return False, "Could not resend"
+        return True, ""
 
     # ── Google OAuth (browser handoff) ────────────────────────────
 
@@ -169,7 +262,7 @@ class AuthClient:
                 self_.wfile.write(
                     b"<html><body style='font-family:sans-serif;text-align:center;"
                     b"padding:48px;background:#F6F2EC;color:#1C1A17'>"
-                    b"<h2>You're signed in to Halo</h2>"
+                    b"<h2>You're signed in to Ruby</h2>"
                     b"<p>You can close this tab.</p>"
                     b"<script>setTimeout(()=>window.close(),2000)</script>"
                     b"</body></html>"

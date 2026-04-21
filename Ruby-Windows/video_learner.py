@@ -269,7 +269,7 @@ class VideoLearner:
 
         # ── Step 2: Get media file (video preferred, audio fallback) ───
         media_path: str | None = None
-        self._tmpdir = tempfile.mkdtemp(prefix="halo_video_")
+        self._tmpdir = tempfile.mkdtemp(prefix="ruby_video_")
         try:
             if _looks_like_url(source):
                 print("[learner] step 2: downloading video via yt-dlp...", flush=True)
@@ -498,17 +498,17 @@ class VideoLearner:
         """Look for a user-exported cookies.txt file in known locations.
 
         Priority:
-          1. %APPDATA%\\Halo\\cookies.txt  (user installs it once)
-          2. %USERPROFILE%\\.halo\\cookies.txt
-          3. Halo-Windows\\cookies.txt     (dev convenience)
+          1. %APPDATA%\\Ruby\\cookies.txt  (user installs it once)
+          2. %USERPROFILE%\\.ruby\\cookies.txt
+          3. Ruby-Windows\\cookies.txt     (dev convenience)
         """
         candidates = []
         appdata = os.environ.get("APPDATA")
         if appdata:
-            candidates.append(os.path.join(appdata, "Halo", "cookies.txt"))
+            candidates.append(os.path.join(appdata, "Ruby", "cookies.txt"))
         userprofile = os.environ.get("USERPROFILE")
         if userprofile:
-            candidates.append(os.path.join(userprofile, ".halo", "cookies.txt"))
+            candidates.append(os.path.join(userprofile, ".ruby", "cookies.txt"))
         candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cookies.txt"))
 
         for p in candidates:
@@ -551,7 +551,7 @@ class VideoLearner:
             base_opts["ffmpeg_location"] = os.path.dirname(ffmpeg_exe)
 
         # Priority order for cookie sources:
-        # 1. cookies.txt file in %APPDATA%\Halo\cookies.txt — most reliable,
+        # 1. cookies.txt file in %APPDATA%\Ruby\cookies.txt — most reliable,
         #    works across Chrome updates and while browser is running. User
         #    exports once using "Get cookies.txt LOCALLY" browser extension.
         # 2. Live browser extraction (brave/chrome/edge/firefox) — only works

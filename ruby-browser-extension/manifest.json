@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Halo — AI Cursor Guide",
+  "name": "Ruby — AI Cursor Guide",
   "version": "1.1.0",
-  "description": "Lets Halo see webpage elements so the voice assistant can point its cursor accurately on any page.",
+  "description": "Lets Ruby see webpage elements so the voice assistant can point its cursor accurately on any page.",
   "permissions": [
     "activeTab",
     "scripting",
@@ -27,7 +27,7 @@
     }
   ],
   "action": {
-    "default_title": "Halo",
+    "default_title": "Ruby",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

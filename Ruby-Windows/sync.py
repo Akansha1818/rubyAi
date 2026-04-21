@@ -25,7 +25,7 @@ def _outbox_path() -> str:
         base = os.path.join(os.path.expanduser("~"), "Library", "Application Support")
     else:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
-    return os.path.join(base, "Halo", "sync_outbox.json")
+    return os.path.join(base, "Ruby", "sync_outbox.json")
 
 
 class RoutineSync:

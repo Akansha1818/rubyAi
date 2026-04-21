@@ -15,7 +15,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const guidanceContext = guidance_active
     ? `
 
-MID-GUIDANCE CONTEXT: Halo is currently running task "${current_task || "unknown"}". For the "relation" field:
+MID-GUIDANCE CONTEXT: Ruby is currently running task "${current_task || "unknown"}". For the "relation" field:
 - "replace" = user said "wait", "actually", "instead", "never mind", "forget that", "no no", or the new task contradicts the current one
 - "queue"   = user said "also", "then", "and", or adds a follow-up
 - "none"    = stop/skip/retry/shutdown
@@ -68,7 +68,7 @@ INTENTS (pick the single best match):
    Triggers: "do my X", "run my X", "play my X", "execute X"
    → target = routine name
 
-10. "watch_video" — user wants Halo to LEARN FROM an external video (URL on clipboard).
+10. "watch_video" — user wants Ruby to LEARN FROM an external video (URL on clipboard).
     MUST contain BOTH:
       (a) external video reference: "this tutorial", "this video", "this youtube", "the video", "from this video"
       (b) save phrase: "save as", "save it as", "call it", "name it"
@@ -134,7 +134,7 @@ EXAMPLES:
     // Empty-target navigate is always a parser failure — there's nothing to navigate TO.
     if (parsed.intent === "navigate" && (!parsed.target || !String(parsed.target).trim())) {
       const guessed = String(transcript || "")
-        .replace(/^(halo|hey halo|okay|can you|could you|please|help me|i need to|i want to|how do i|how to)\s*/i, "")
+        .replace(/^(ruby|hey ruby|okay|can you|could you|please|help me|i need to|i want to|how do i|how to)\s*/i, "")
         .replace(/[?.!]+$/, "")
         .trim()
         .slice(0, 60);

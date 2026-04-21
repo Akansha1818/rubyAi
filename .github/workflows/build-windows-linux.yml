@@ -3,10 +3,10 @@ name: Build Windows & Linux Installers
 on:
   push:
     branches: [main]
-    paths: ['Halo-Windows/**']
+    paths: ['Ruby-Windows/**']
   pull_request:
     branches: [main]
-    paths: ['Halo-Windows/**']
+    paths: ['Ruby-Windows/**']
 
 jobs:
   build-python-sidecar:
@@ -14,11 +14,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: halo-brain-win
-            binary: halo-brain.exe
+            artifact: ruby-brain-win
+            binary: ruby-brain.exe
           - os: ubuntu-latest
-            artifact: halo-brain-linux
-            binary: halo-brain
+            artifact: ruby-brain-linux
+            binary: ruby-brain
 
     runs-on: ${{ matrix.os }}
 
@@ -30,21 +30,21 @@ jobs:
           python-version: '3.11'
 
       - name: Install Python dependencies
-        working-directory: Halo-Windows/python-sidecar
+        working-directory: Ruby-Windows/python-sidecar
         run: |
           pip install -r requirements.txt
           pip install pyinstaller
 
       - name: Build sidecar binary
-        working-directory: Halo-Windows/python-sidecar
+        working-directory: Ruby-Windows/python-sidecar
         run: |
-          pyinstaller --onefile --name halo-brain main.py
+          pyinstaller --onefile --name ruby-brain main.py
 
       - name: Upload sidecar artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: Halo-Windows/python-sidecar/dist/${{ matrix.binary }}
+          path: Ruby-Windows/python-sidecar/dist/${{ matrix.binary }}
 
   build-electron:
     needs: build-python-sidecar
@@ -53,12 +53,12 @@ jobs:
         include:
           - os: windows-latest
             target: win
-            sidecar-artifact: halo-brain-win
-            sidecar-binary: halo-brain.exe
+            sidecar-artifact: ruby-brain-win
+            sidecar-binary: ruby-brain.exe
           - os: ubuntu-latest
             target: linux
-            sidecar-artifact: halo-brain-linux
-            sidecar-binary: halo-brain
+            sidecar-artifact: ruby-brain-linux
+            sidecar-binary: ruby-brain
 
     runs-on: ${{ matrix.os }}
 
@@ -69,24 +69,24 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-          cache-dependency-path: Halo-Windows/package-lock.json
+          cache-dependency-path: Ruby-Windows/package-lock.json
 
       - name: Download sidecar binary
         uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.sidecar-artifact }}
-          path: Halo-Windows/resources/
+          path: Ruby-Windows/resources/
 
       - name: Make sidecar executable (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: chmod +x Halo-Windows/resources/halo-brain
+        run: chmod +x Ruby-Windows/resources/ruby-brain
 
       - name: Install dependencies
-        working-directory: Halo-Windows
+        working-directory: Ruby-Windows
         run: npm install
 
       - name: Build Electron app
-        working-directory: Halo-Windows
+        working-directory: Ruby-Windows
         run: npx electron-builder --${{ matrix.target }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -94,8 +94,8 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: halo-installer-${{ matrix.target }}
+          name: ruby-installer-${{ matrix.target }}
           path: |
-            Halo-Windows/build/*.exe
-            Halo-Windows/build/*.AppImage
-            Halo-Windows/build/*.deb
+            Ruby-Windows/build/*.exe
+            Ruby-Windows/build/*.AppImage
+            Ruby-Windows/build/*.deb

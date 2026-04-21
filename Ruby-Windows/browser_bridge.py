@@ -1,7 +1,7 @@
 """Local HTTP server that receives webpage elements from the browser extension.
 
 Tracks the current browser page's URL + title in addition to element data
-so Halo can know what *page* the user is on, not just that Brave is focused.
+so Ruby can know what *page* the user is on, not just that Brave is focused.
 """
 
 import threading

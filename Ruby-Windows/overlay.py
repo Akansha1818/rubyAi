@@ -27,7 +27,7 @@ SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
 
 
-class HaloOverlay:
+class RubyOverlay:
     """Pygame-based transparent overlay with animated guide cursor."""
 
     TRANSPARENT_COLOR = (255, 0, 128)  # Magenta — unlikely to appear in cursor
@@ -73,7 +73,7 @@ class HaloOverlay:
         os.environ["SDL_VIDEO_WINDOW_POS"] = "0,0"
         pygame.init()
         screen = pygame.display.set_mode((sw, sh), pygame.NOFRAME)
-        pygame.display.set_caption("Halo")
+        pygame.display.set_caption("Ruby")
 
         # Get the pygame window handle
         hwnd = pygame.display.get_wm_info()["window"]
@@ -163,7 +163,7 @@ class HaloOverlay:
 
                     # Draw pill with alpha onto a sub-surface.
                     # Loading: pulse alpha between 140 and 230 for a "thinking"
-                    # effect so user knows Halo is working, not stuck.
+                    # effect so user knows Ruby is working, not stuck.
                     pill = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
                     if self.is_error:
                         pill_color = (220, 50, 50, 230)
@@ -195,7 +195,7 @@ class HaloOverlay:
         pygame.quit()
 
     def _build_cursor_surface(self):
-        """Rasterize the Halo arrow cursor (from the provided SVG).
+        """Rasterize the Ruby arrow cursor (from the provided SVG).
 
         The SVG viewBox is 23x24 with the arrow tip near (0, 2) and the
         body sweeping to the lower-right. We approximate it as a filled
@@ -249,8 +249,8 @@ class HaloOverlay:
 
     def show_loading(self, text: str = "Locating the element..."):
         """Show a pulsing orange pill near the current cursor position
-        while Halo is finding the target element. Lets the user know
-        Halo is working instead of stuck."""
+        while Ruby is finding the target element. Lets the user know
+        Ruby is working instead of stuck."""
         self.is_loading = True
         self.is_error = False
         self.step_text = text

@@ -1,7 +1,7 @@
-"""Learn tab — paste a video URL to train Halo from a tutorial.
+"""Learn tab — paste a video URL to train Ruby from a tutorial.
 
 Two paths to trigger video learning:
-  1. Voice: say "Halo, watch this video and save as X" with a URL in clipboard
+  1. Voice: say "Ruby, watch this video and save as X" with a URL in clipboard
   2. GUI:   open this tab, paste the URL, type a routine name, click Learn
 
 Both go through the same `video_learner.learn_from_source(...)` pipeline.
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from gui.theme import FONT_SERIF
+from gui.signals import get_bus
 
 
 class LearnTab(QScrollArea):
@@ -21,6 +22,8 @@ class LearnTab(QScrollArea):
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self._learning_name: str | None = None
+        get_bus().routines_changed.connect(self._on_routines_changed)
 
         container = QWidget()
         outer = QVBoxLayout(container)
@@ -34,7 +37,7 @@ class LearnTab(QScrollArea):
         outer.addWidget(hero)
 
         sub = QLabel(
-            "Paste a YouTube link or a local video path. Halo will download it, "
+            "Paste a YouTube link or a local video path. Ruby will download it, "
             "transcribe the narration, and save the steps as a routine you can "
             "replay by voice."
         )
@@ -126,9 +129,9 @@ class LearnTab(QScrollArea):
         tip_title.setStyleSheet("font-family: 'Inter'; font-size: 13px; font-weight: 600; color: #5B21B6;")
         tl.addWidget(tip_title)
         for line in (
-            "Halo learns from the narrator's voice — silent tutorials won't work.",
+            "Ruby learns from the narrator's voice — silent tutorials won't work.",
             "Shorter clips (under 15 minutes) learn faster.",
-            "You can also trigger this from voice: copy a URL, then say \"Halo, watch this video and save as my-routine\".",
+            "You can also trigger this from voice: copy a URL, then say \"Ruby, watch this video and save as my-routine\".",
         ):
             row = QLabel(f"•  {line}")
             row.setStyleSheet("font-family: 'Inter'; font-size: 12px; color: #5B21B6;")
@@ -161,7 +164,7 @@ class LearnTab(QScrollArea):
         from gui.main_window import get_app_module
         app = get_app_module()
         if app is None:
-            self._show_status("Halo isn't fully initialized yet.", error=True)
+            self._show_status("Ruby isn't fully initialized yet.", error=True)
             return
 
         # Kick off the learn in a background thread
@@ -172,6 +175,7 @@ class LearnTab(QScrollArea):
             daemon=True,
         ).start()
 
+        self._learning_name = name
         self._show_status(
             f"Learning '{name}' — this may take a minute. I'll tell you when I'm done.",
             error=False,
@@ -179,6 +183,29 @@ class LearnTab(QScrollArea):
         self._learn_btn.setEnabled(False)
         # Re-enable after 60s so user can try again if needed
         QTimer.singleShot(60000, lambda: self._learn_btn.setEnabled(True))
+
+    def _on_routines_changed(self):
+        name = self._learning_name
+        if not name:
+            return
+        # Confirm the routine actually landed in memory before swapping the message
+        try:
+            from gui.main_window import get_app_module
+            app = get_app_module()
+            if app is None or getattr(app, "memory", None) is None:
+                return
+            if not app.memory.get_routine(name):
+                return
+        except Exception:
+            return
+        self._show_status(
+            f"Routine '{name}' saved. You can say \"Ruby, do my {name}\" to replay it.",
+            error=False,
+        )
+        self._learn_btn.setEnabled(True)
+        self._name_input.clear()
+        self._url_input.clear()
+        self._learning_name = None
 
     def _show_status(self, msg: str, error: bool = False):
         self._status.setText(msg)

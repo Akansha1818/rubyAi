@@ -5,7 +5,7 @@ import { validateRequest } from "../lib/validate";
 /**
  * POST /api/resolve-conflict
  *
- * Used when Halo has detected a duplicate routine and asked the user to
+ * Used when Ruby has detected a duplicate routine and asked the user to
  * resolve the conflict. The user's response is free-form natural language —
  * we use a fast LLM call to classify intent.
  *
@@ -39,9 +39,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       messages: [
         {
           role: "system",
-          content: `You are resolving a routine-save conflict for a voice assistant called Halo.
+          content: `You are resolving a routine-save conflict for a voice assistant called Ruby.
 
-CONTEXT: The user just tried to save a new routine called "${attempted_name}", but Halo found that an existing routine called "${existing_name}" already has the exact same steps. Halo asked the user "Say 'use existing' to keep it, or say a new name."
+CONTEXT: The user just tried to save a new routine called "${attempted_name}", but Ruby found that an existing routine called "${existing_name}" already has the exact same steps. Ruby asked the user "Say 'use existing' to keep it, or say a new name."
 
 The user's response is given below. Classify their intent into ONE of these actions:
 

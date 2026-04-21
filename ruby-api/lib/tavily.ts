@@ -2,7 +2,7 @@
 //
 // Tavily (https://tavily.com) is a search API designed for LLM agents:
 // returns pre-cleaned web content that's ready to feed into a model. Used
-// by Halo as a fallback when the planner fails — we search the user's task
+// by Ruby as a fallback when the planner fails — we search the user's task
 // against app docs and feed the result back into the planner prompt.
 //
 // Supports up to 10 Tavily API keys:

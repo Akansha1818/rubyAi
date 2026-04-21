@@ -1,4 +1,4 @@
-"""Halo main window — Wispr Flow-inspired control panel.
+"""Ruby main window — Wispr Flow-inspired control panel.
 
 Layout:
   ┌────────┬──────────────────────┐
@@ -24,7 +24,7 @@ def get_app_module():
     where `import app` inside the GUI gets a fresh copy of the module
     with all globals reset to None."""
     main = sys.modules.get("__main__")
-    # When Halo launches via `python app.py`, __main__ IS app.py and
+    # When Ruby launches via `python app.py`, __main__ IS app.py and
     # has `memory`, `voice_output`, `run_routine`, etc. as attributes.
     if main is not None and hasattr(main, "memory"):
         return main
@@ -36,11 +36,10 @@ def get_app_module():
         return None
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QBrush, QAction
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
     QStackedWidget, QFrame, QScrollArea, QLineEdit, QMessageBox, QSizePolicy,
-    QSystemTrayIcon, QMenu, QApplication,
+    QApplication,
 )
 
 from gui.theme import get_qss, current_palette
@@ -51,8 +50,8 @@ from gui.learn_tab import LearnTab
 from gui.settings_page import SettingsPage
 from gui.settings_modal import SettingsModal
 from gui.dialogs.browser_ext_dialog import open_store
+from gui.assets import get_app_icon, get_logo_pixmap
 from settings import settings
-from limitations import LIMITATIONS
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -103,7 +102,7 @@ class _HomeTab(QWidget):
         hc_layout.setContentsMargins(32, 28, 32, 28)
         hc_layout.setSpacing(6)
 
-        hc_title = QLabel("Speak. Halo remembers.")
+        hc_title = QLabel("Speak. Ruby remembers.")
         hc_title.setProperty("role", "heroTitle")
         hc_layout.addWidget(hc_title)
 
@@ -164,8 +163,10 @@ class _HomeTab(QWidget):
         tl.setSpacing(0)
         self._today_layout = tl
 
-        self._today_empty = QLabel("No routines yet. Say \"Halo, record my <name> routine\" to teach Halo one.")
+        self._today_empty = QLabel("No routines yet. Say \"Ruby, record my <name> routine\" to teach Ruby one.")
         self._today_empty.setProperty("role", "muted")
+        self._today_empty.setStyleSheet("padding: 14px 28px;")
+        self._today_empty.setWordWrap(True)
         tl.addWidget(self._today_empty)
 
         outer.addWidget(self._today_container)
@@ -207,9 +208,11 @@ class _HomeTab(QWidget):
 
         if not routines:
             self._today_empty = QLabel(
-                "No routines yet. Say \"Halo, record my <name> routine\" to teach Halo one."
+                "No routines yet. Say \"Ruby, record my <name> routine\" to teach Ruby one."
             )
             self._today_empty.setProperty("role", "muted")
+            self._today_empty.setStyleSheet("padding: 14px 28px;")
+            self._today_empty.setWordWrap(True)
             self._today_layout.addWidget(self._today_empty)
             return
 
@@ -281,7 +284,7 @@ class _RoutinesTab(QWidget):
 
         # Empty-state label
         self._empty = QLabel(
-            "No routines yet.\nSay \"Halo, record my <routine name>\" to teach Halo one."
+            "No routines yet.\nSay \"Ruby, record my <routine name>\" to teach Ruby one."
         )
         self._empty.setProperty("role", "muted")
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -362,41 +365,6 @@ class _RoutinesTab(QWidget):
 # Help tab
 # ─────────────────────────────────────────────────────────────────────
 
-class _Collapsible(QWidget):
-    """Small click-to-expand section used in the limitations card."""
-
-    def __init__(self, title: str, items: list[str], parent=None):
-        super().__init__(parent)
-        self._expanded = False
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-
-        self._toggle = QPushButton(f"▸  {title}")
-        self._toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._toggle.setStyleSheet(
-            "QPushButton { text-align: left; background: transparent; "
-            "border: none; padding: 8px 0; font-size: 14px; font-weight: 600; }"
-        )
-        self._toggle.clicked.connect(self._flip)
-        layout.addWidget(self._toggle)
-
-        self._body = QLabel("\n".join(f"•  {item}" for item in items))
-        self._body.setProperty("role", "muted")
-        self._body.setWordWrap(True)
-        self._body.setStyleSheet("padding: 4px 0 12px 16px; font-size: 13px;")
-        self._body.hide()
-        layout.addWidget(self._body)
-
-    def _flip(self):
-        self._expanded = not self._expanded
-        self._body.setVisible(self._expanded)
-        self._toggle.setText(
-            self._toggle.text().replace("▸", "▾") if self._expanded
-            else self._toggle.text().replace("▾", "▸")
-        )
-
-
 class _HelpTab(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -422,11 +390,11 @@ class _HelpTab(QScrollArea):
         c1_title.setProperty("role", "h1")
         c1l.addWidget(c1_title)
         commands = [
-            ("Halo, do my <routine>", "Play a routine"),
-            ("Halo, record my <routine> routine", "Start recording"),
+            ("Ruby, do my <routine>", "Play a routine"),
+            ("Ruby, record my <routine> routine", "Start recording"),
             ("stop recording", "Save the recording"),
-            ("Halo, watch this video and save as <name>", "Learn from a tutorial video"),
-            ("Halo, mute", "Pause listening"),
+            ("Ruby, watch this video and save as <name>", "Learn from a tutorial video"),
+            ("Ruby, mute", "Pause listening"),
             ("stop", "Cancel anything in progress"),
         ]
         for cmd, desc in commands:
@@ -439,8 +407,8 @@ class _HelpTab(QScrollArea):
             row.addWidget(d, 3)
             c1l.addLayout(row)
         tip = QLabel(
-            "Halo runs alongside your screen. Speak naturally — you don't "
-            "need to say \"Halo\" before every follow-up."
+            "Ruby runs alongside your screen. Speak naturally — you don't "
+            "need to say \"Ruby\" before every follow-up."
         )
         tip.setProperty("role", "muted")
         tip.setWordWrap(True)
@@ -459,7 +427,7 @@ class _HelpTab(QScrollArea):
         c2l.addWidget(c2_title)
         c2_body = QLabel(
             "For commands that read the page you're on — like \"summarize "
-            "this article\" or \"fill this form\" — Halo needs a tiny "
+            "this article\" or \"fill this form\" — Ruby needs a tiny "
             "browser extension."
         )
         c2_body.setProperty("role", "muted")
@@ -493,24 +461,6 @@ class _HelpTab(QScrollArea):
 
         outer.addWidget(card2)
 
-        # Card 3 — Limitations
-        card3 = QFrame()
-        card3.setObjectName("HelpCard")
-        c3l = QVBoxLayout(card3)
-        c3l.setContentsMargins(28, 24, 28, 24)
-        c3l.setSpacing(4)
-        c3_title = QLabel("What Halo can't do (yet)")
-        c3_title.setProperty("role", "h1")
-        c3l.addWidget(c3_title)
-        c3_intro = QLabel("Being honest about the rough edges. Click any section to expand.")
-        c3_intro.setProperty("role", "muted")
-        c3_intro.setWordWrap(True)
-        c3l.addWidget(c3_intro)
-        c3l.addSpacing(4)
-        for section, items in LIMITATIONS.items():
-            c3l.addWidget(_Collapsible(section, items))
-        outer.addWidget(card3)
-
         outer.addStretch(1)
         self.setWidget(container)
 
@@ -521,7 +471,7 @@ class _HelpTab(QScrollArea):
         except Exception:
             alive = False
         if alive:
-            self._ext_status.setText("●  Connected — Halo can see your browser")
+            self._ext_status.setText("●  Connected — Ruby can see your browser")
             self._ext_status.setStyleSheet(
                 "padding-top: 4px; font-size: 12px; color: #16A34A;"
             )
@@ -535,72 +485,6 @@ class _HelpTab(QScrollArea):
 # ─────────────────────────────────────────────────────────────────────
 # Main window
 # ─────────────────────────────────────────────────────────────────────
-
-def _force_tray_icon_visible_windows():
-    """Mark Halo's tray icon as always-visible in the Windows notification area.
-
-    Windows 11 tucks new tray icons behind the ^ up-arrow by default. Apps
-    can promote their own icon by writing HKCU\\Control Panel\\NotifyIconSettings\\<id>
-    with IsPromoted=1. The key is scoped to the user, so no admin rights
-    needed. A stable hash of the executable path is used as the subkey so
-    Windows recognizes Halo across launches.
-
-    No-op on non-Windows platforms.
-    """
-    if sys.platform != "win32":
-        return
-    try:
-        import winreg
-        import hashlib
-    except ImportError:
-        return
-
-    # Windows keys this setting by the hash of the executable path.
-    exe_path = sys.executable or ""
-    if not exe_path:
-        return
-    # Use the same hashing Windows uses (SHA-256 of the lowercase path → hex)
-    path_hash = hashlib.sha256(exe_path.lower().encode("utf-16-le")).hexdigest()
-
-    base = r"Control Panel\NotifyIconSettings"
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER, base, 0,
-            winreg.KEY_READ | winreg.KEY_WRITE
-        ) as root:
-            # Iterate subkeys and find ours (or create one). Windows itself
-            # creates subkeys indexed 0, 1, 2, ... for each tracked app.
-            subkey_name = None
-            i = 0
-            while True:
-                try:
-                    name = winreg.EnumKey(root, i)
-                except OSError:
-                    break
-                try:
-                    with winreg.OpenKey(root, name) as k:
-                        val, _ = winreg.QueryValueEx(k, "ExecutablePath")
-                        if isinstance(val, str) and val.lower() == exe_path.lower():
-                            subkey_name = name
-                            break
-                except (OSError, FileNotFoundError):
-                    pass
-                i += 1
-
-            if subkey_name is None:
-                # Create a fresh numbered subkey for Halo
-                subkey_name = str(i)
-                with winreg.CreateKey(root, subkey_name) as k:
-                    winreg.SetValueEx(k, "ExecutablePath", 0, winreg.REG_SZ, exe_path)
-                    winreg.SetValueEx(k, "IconGuid", 0, winreg.REG_SZ, "{" + path_hash[:8] + "-0000-0000-0000-000000000000}")
-
-            # Promote to always-visible
-            with winreg.OpenKey(root, subkey_name, 0, winreg.KEY_WRITE) as k:
-                winreg.SetValueEx(k, "IsPromoted", 0, winreg.REG_DWORD, 1)
-        print("[gui] tray icon promoted — should show in visible taskbar", flush=True)
-    except OSError as e:
-        print(f"[gui] registry write for tray promotion failed: {e}", flush=True)
-
 
 def _load_inter_font():
     """Load bundled Inter font so the UI matches Wispr Flow's typography."""
@@ -617,13 +501,14 @@ def _load_inter_font():
                 print(f"[gui] failed to load font: {fn}", flush=True)
 
 
-class HaloMainWindow(QMainWindow):
+class RubyMainWindow(QMainWindow):
     def __init__(self, auth_client=None, sync_client=None):
         super().__init__()
         self._auth = auth_client
         self._sync = sync_client
         self.setObjectName("AppRoot")
-        self.setWindowTitle("Halo")
+        self.setWindowTitle("Ruby")
+        self.setWindowIcon(get_app_icon())
         self.resize(1040, 680)
         self.setMinimumSize(860, 580)
 
@@ -650,9 +535,24 @@ class HaloMainWindow(QMainWindow):
         side_layout.setContentsMargins(0, 0, 0, 16)
         side_layout.setSpacing(0)
 
-        logo = QLabel("◉  Halo")
-        logo.setObjectName("SidebarLogo")
-        side_layout.addWidget(logo)
+        # Sidebar wordmark: SVG glyph + "Ruby" text in the same row
+        logo_row = QWidget()
+        logo_row.setObjectName("SidebarLogo")
+        lr = QHBoxLayout(logo_row)
+        lr.setContentsMargins(24, 20, 24, 20)
+        lr.setSpacing(8)
+        logo_glyph = QLabel()
+        logo_glyph.setPixmap(get_logo_pixmap(36))
+        logo_glyph.setFixedSize(36, 36)
+        logo_text = QLabel("Ruby")
+        logo_text.setStyleSheet(
+            "font-family: 'DM Serif Display', Georgia, serif; "
+            "font-size: 26px; font-weight: 600; color: #1C1A17;"
+        )
+        lr.addWidget(logo_glyph)
+        lr.addWidget(logo_text)
+        lr.addStretch(1)
+        side_layout.addWidget(logo_row)
 
         # User avatar chip (shown when signed in)
         if self._auth and self._auth.is_signed_in:
@@ -694,7 +594,7 @@ class HaloMainWindow(QMainWindow):
         side_layout.addStretch(1)
 
         # Status row
-        self._status_label = QLabel("○  Say \"Halo\" to start")
+        self._status_label = QLabel("○  Say \"Ruby\" to start")
         self._status_label.setObjectName("SidebarStatus")
         self._status_label.setWordWrap(True)
         side_layout.addWidget(self._status_label)
@@ -711,16 +611,28 @@ class HaloMainWindow(QMainWindow):
         self._start_btn.setProperty("variant", "primary")
         self._start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._start_btn.setMinimumHeight(42)
-        self._start_btn.setToolTip("Activate Halo without saying the wake word")
+        self._start_btn.setToolTip("Activate Ruby without saying the wake word")
         self._start_btn.clicked.connect(self._start_listening)
         self._stop_btn = QPushButton("■  Stop")
         self._stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._stop_btn.setMinimumHeight(42)
-        self._stop_btn.setToolTip("Stop the current session — requires saying Halo to restart")
+        self._stop_btn.setToolTip("Stop the current session — requires saying Ruby to restart")
         self._stop_btn.clicked.connect(self._stop_listening)
         start_stop_row.addWidget(self._start_btn)
         start_stop_row.addWidget(self._stop_btn)
         btn_container.addLayout(start_stop_row)
+
+        # Mute/unmute row — only visible while a session is active.
+        # Toggles the mic stream on voice_input (stop() / start()) so users
+        # can silence Ruby mid-task without ending the session.
+        self._mute_btn = QPushButton("🎙  Mute mic")
+        self._mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mute_btn.setMinimumHeight(42)
+        self._mute_btn.setToolTip("Pause the microphone — click again to resume")
+        self._mute_btn.clicked.connect(self._toggle_mute)
+        self._mute_btn.hide()  # hidden until session starts
+        self._mic_muted = False
+        btn_container.addWidget(self._mute_btn)
 
         side_layout.addLayout(btn_container)
 
@@ -740,110 +652,10 @@ class HaloMainWindow(QMainWindow):
         # Hook the rename prompt signal (fired post-recording / post-video)
         get_bus().ask_rename_routine.connect(self._prompt_rename)
 
-        # System tray icon — stays in taskbar notification area so the
-        # user can reopen Halo after closing the window.
-        self._setup_tray()
-
-    # ── System tray ────────────────────────────────────────────────
-
-    def _make_tray_icon(self) -> QIcon:
-        """Generate a simple purple-circle tray icon at runtime.
-        No image file needed — drawn with QPainter."""
-        size = 32
-        pm = QPixmap(size, size)
-        pm.fill(QColor(0, 0, 0, 0))
-        painter = QPainter(pm)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setBrush(QBrush(QColor("#7C3AED")))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(4, 4, size - 8, size - 8)
-        # Inner ring (hollow look)
-        painter.setBrush(QBrush(QColor("#FFFFFF")))
-        painter.drawEllipse(12, 12, size - 24, size - 24)
-        painter.end()
-        return QIcon(pm)
-
-    def _setup_tray(self):
-        if not QSystemTrayIcon.isSystemTrayAvailable():
-            print("[gui] system tray not available on this OS", flush=True)
-            self._tray = None
-            return
-
-        # Force the tray icon to always show (not hidden behind the ^ arrow)
-        # on Windows 11 by writing to HKCU\Control Panel\NotifyIconSettings.
-        # Runs once per install — Windows remembers the setting after.
-        try:
-            _force_tray_icon_visible_windows()
-        except Exception as e:
-            print(f"[gui] could not promote tray icon: {e}", flush=True)
-
-        # Parent the tray to QApplication, not the window — if the window
-        # is hidden, a window-parented tray can get orphaned on some Qt builds.
-        app = QApplication.instance()
-        self._tray = QSystemTrayIcon(self._make_tray_icon(), app)
-        self._tray.setToolTip("Say \"Halo\" to start the app")
-        print("[gui] tray icon created — check the ^ up-arrow in your taskbar", flush=True)
-
-        menu = QMenu()
-
-        open_action = QAction("Open Halo", self)
-        open_action.triggered.connect(self._show_from_tray)
-        menu.addAction(open_action)
-
-        menu.addSeparator()
-
-        start_action = QAction("Start listening", self)
-        start_action.triggered.connect(self._start_listening)
-        menu.addAction(start_action)
-
-        stop_action = QAction("Stop listening", self)
-        stop_action.triggered.connect(self._stop_listening)
-        menu.addAction(stop_action)
-
-        menu.addSeparator()
-
-        quit_action = QAction("Quit Halo", self)
-        quit_action.triggered.connect(self._quit_from_tray)
-        menu.addAction(quit_action)
-
-        self._tray.setContextMenu(menu)
-        self._tray.activated.connect(self._on_tray_activated)
-        self._tray.show()
-
-    def _on_tray_activated(self, reason):
-        # Left-click / double-click shows the window
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger,
-                      QSystemTrayIcon.ActivationReason.DoubleClick):
-            self._show_from_tray()
-
-    def _show_from_tray(self):
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
-
-    def _quit_from_tray(self):
-        """Real quit — overrides the close-to-tray behavior."""
-        self._allow_close = True
-        if self._tray is not None:
-            self._tray.hide()
-        QApplication.instance().quit()
-
     def closeEvent(self, event):
-        """Minimize to tray instead of quitting — unless user picked Quit from menu."""
-        if getattr(self, "_allow_close", False) or self._tray is None:
-            event.accept()
-            return
-        event.ignore()
-        self.hide()
-        try:
-            self._tray.showMessage(
-                "Halo",
-                "Halo is still running. Click the tray icon to reopen.",
-                QSystemTrayIcon.MessageIcon.Information,
-                2500,
-            )
-        except Exception:
-            pass
+        """Closing the window quits the app — tray feature was removed."""
+        event.accept()
+        QApplication.instance().quit()
 
     # ── Theme ──────────────────────────────────────────────────────
 
@@ -884,24 +696,60 @@ class HaloMainWindow(QMainWindow):
     # ── Start / Stop listening ─────────────────────────────────────
 
     def _start_listening(self):
-        """Flip Halo into an active session without saying the wake word."""
+        """Flip Ruby into an active session without saying the wake word."""
         app = get_app_module()
         if app is None:
-            QMessageBox.warning(self, "Not ready", "Halo isn't fully initialized yet.")
+            QMessageBox.warning(self, "Not ready", "Ruby isn't fully initialized yet.")
             return
         threading.Thread(target=app.start_session_from_gui, daemon=True).start()
+        # If the mic was muted from a previous session, bring it back online
+        # so "Mute mic" is the honest label when the button reappears.
+        if self._mic_muted:
+            try:
+                if app.voice_input is not None and not app.voice_input._running:
+                    app.voice_input.start()
+            except Exception:
+                pass
+            self._mic_muted = False
+        self._mute_btn.setText("🎙  Mute mic")
+        self._mute_btn.show()
 
     def _stop_listening(self):
-        """Fully shut the session down — restart requires saying Halo."""
+        """Fully shut the session down — restart requires saying Ruby."""
         app = get_app_module()
         if app is None:
             return
         threading.Thread(target=app.shutdown_session, daemon=True).start()
+        self._mute_btn.hide()
+
+    def _toggle_mute(self):
+        """Flip the mic stream on/off without ending the session."""
+        app = get_app_module()
+        if app is None or app.voice_input is None:
+            return
+        if self._mic_muted:
+            try:
+                app.voice_input.start()
+            except Exception as e:
+                print(f"[gui] mic resume failed: {e}", flush=True)
+                return
+            self._mic_muted = False
+            self._mute_btn.setText("🎙  Mute mic")
+            get_bus().status_changed.emit("● Active — speak any command")
+        else:
+            try:
+                app.voice_input.stop()
+            except Exception as e:
+                print(f"[gui] mic mute failed: {e}", flush=True)
+                return
+            self._mic_muted = True
+            self._mute_btn.setText("🔇  Unmute mic")
+            get_bus().status_changed.emit("○ Mic muted — click Unmute to resume")
 
     # ── Post-save rename prompt ────────────────────────────────────
 
     def _prompt_rename(self, routine_name: str):
-        """Open the rename dialog. Fired when the user tells Halo they want
+        """Open the rename dialog. Fired when the user tells Ruby they want
         to rename — app.py already handled the voice-first keep/rename
         decision, so we go straight to the name dialog here."""
         dlg = NameDialog(self, title="Rename routine", initial=routine_name)

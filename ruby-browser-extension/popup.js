@@ -1,4 +1,4 @@
-// Halo Browser Extension — Popup UI
+// Ruby Browser Extension — Popup UI
 
 const dot = document.getElementById("dot");
 const statusLabel = document.getElementById("statusLabel");
@@ -20,7 +20,7 @@ function formatRelative(ms) {
 
 async function refreshStatus() {
   try {
-    const resp = await chrome.runtime.sendMessage({ type: "HALO_GET_STATUS" });
+    const resp = await chrome.runtime.sendMessage({ type: "RUBY_GET_STATUS" });
     if (!resp) return;
 
     const { status, lastSendTime, lastElementCount, lastError, endpoint: ep } = resp;
@@ -32,9 +32,9 @@ async function refreshStatus() {
     endpoint.textContent = ep || "";
 
     if (status === "connected") {
-      hint.textContent = "Halo desktop app is running. You can now give voice commands that target webpages.";
+      hint.textContent = "Ruby desktop app is running. You can now give voice commands that target webpages.";
     } else if (status === "disconnected") {
-      hint.textContent = "Halo desktop app not running. Start it and click Refresh.";
+      hint.textContent = "Ruby desktop app not running. Start it and click Refresh.";
       if (lastError) {
         hint.textContent += ` (${lastError.slice(0, 80)})`;
       }
@@ -51,7 +51,7 @@ scanBtn.addEventListener("click", async () => {
   scanBtn.textContent = "Scanning...";
   scanBtn.disabled = true;
   try {
-    const resp = await chrome.runtime.sendMessage({ type: "HALO_FORCE_SCAN" });
+    const resp = await chrome.runtime.sendMessage({ type: "RUBY_FORCE_SCAN" });
     if (resp && resp.ok) {
       scanBtn.textContent = `Scanned — ${resp.elementCount} elements`;
       setTimeout(() => {

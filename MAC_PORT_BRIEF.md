@@ -1,10 +1,10 @@
-# Halo — macOS Port Handoff Brief
+# Ruby — macOS Port Handoff Brief
 
-## What Halo is
+## What Ruby is
 
-Halo is a **voice-driven desktop assistant** that guides users through UI tasks with a glowing cursor overlay. User says *"Halo, add a table in Word"*, Halo scans the UI, plans steps via an LLM, and points the orange cursor at each element while speaking instructions. It also **learns routines** — either from the user's own clicks (recording) or from YouTube tutorials (video learning with Whisper + vision).
+Ruby is a **voice-driven desktop assistant** that guides users through UI tasks with a glowing cursor overlay. User says *"Ruby, add a table in Word"*, Ruby scans the UI, plans steps via an LLM, and points the orange cursor at each element while speaking instructions. It also **learns routines** — either from the user's own clicks (recording) or from YouTube tutorials (video learning with Whisper + vision).
 
-**Windows version is complete and working** — see `Halo-Windows/`. Your job is to build `Halo-Mac/` with identical features.
+**Windows version is complete and working** — see `Ruby-Windows/`. Your job is to build `Ruby-Mac/` with identical features.
 
 ---
 
@@ -12,7 +12,7 @@ Halo is a **voice-driven desktop assistant** that guides users through UI tasks 
 
 A working macOS version with **feature parity** to Windows. All of these should work:
 
-- ✅ Voice commands with wake word "halo"
+- ✅ Voice commands with wake word "ruby"
 - ✅ Smart Whisper prompt (learned vocabulary)
 - ✅ Guide flow (voice → plan → cursor → click detection → next step)
 - ✅ Record routine (observe user clicks, save as named macro)
@@ -30,17 +30,17 @@ A working macOS version with **feature parity** to Windows. All of these should 
 
 ### Reuse as-is (cross-platform, copy verbatim)
 
-Copy these files directly from `Halo-Windows/` to `Halo-Mac/` — they don't touch the OS:
+Copy these files directly from `Ruby-Windows/` to `Ruby-Mac/` — they don't touch the OS:
 
-- `backend_client.py` — HTTP client for halo-api
-- `memory.py` — knowledge base (just swap the APPDATA path for `~/Library/Application Support/Halo`)
+- `backend_client.py` — HTTP client for ruby-api
+- `memory.py` — knowledge base (just swap the APPDATA path for `~/Library/Application Support/Ruby`)
 - `recorder.py` — uses the mouse hook via a shared helper; logic itself is platform-agnostic
 - `video_learner.py` — **mostly** — the clipboard helper `_get_clipboard_text()` is Win32, needs replacement. Everything else (yt-dlp, ffmpeg, Whisper, vision) is cross-platform
 - `agents/planner.py`, `agents/executor.py`, `agents/critic.py`, `agents/search.py` — pure logic
 - `voice_input.py` — uses `sounddevice` + `faster-whisper`, both cross-platform
 - `browser_bridge.py` — HTTP server, cross-platform
 - `screen_capture.py` — uses Pillow ImageGrab, cross-platform
-- `halo-api/` — backend is 100% the same, no changes
+- `ruby-api/` — backend is 100% the same, no changes
 
 ### Rewrite for macOS (the hard parts)
 
@@ -84,7 +84,7 @@ Watch out for Electron apps (Figma, VS Code, Discord) — they may need `AX_ENHA
 
 Keep the public API:
 ```python
-class HaloOverlay:
+class RubyOverlay:
     def start(self): ...
     def animate_to(self, x: float, y: float, label: str = ""): ...
     def show_step(self, text: str, x: float, y: float): ...
@@ -93,7 +93,7 @@ class HaloOverlay:
     def quit(self): ...
 ```
 
-The cursor graphic is an orange SVG arrow (path coordinates in `Halo-Windows/overlay.py` `_build_cursor_surface`). Port the same visual design — rasterize to a PNG and blit via NSImage, or use CoreGraphics directly.
+The cursor graphic is an orange SVG arrow (path coordinates in `Ruby-Windows/overlay.py` `_build_cursor_surface`). Port the same visual design — rasterize to a PNG and blit via NSImage, or use CoreGraphics directly.
 
 #### 3. `step_watcher.py` — low-level mouse hook
 **Windows**: `SetWindowsHookExW(WH_MOUSE_LL, ...)` in a dedicated thread with a Win32 message pump.
@@ -159,7 +159,7 @@ EXE_MAP_MAC = {
 
 Don't try to port everything at once. Build one layer at a time and test after each:
 
-1. **Setup** — copy `Halo-Windows/` → `Halo-Mac/`, update requirements, install pip packages
+1. **Setup** — copy `Ruby-Windows/` → `Ruby-Mac/`, update requirements, install pip packages
 2. **Paths + memory** — fix APPDATA → Library Application Support, verify memory loads
 3. **Voice I/O** — test mic + Whisper works on Mac (should "just work" — same libraries)
 4. **TTS fallback** — swap SAPI for `say`, confirm edge-tts still works
@@ -195,7 +195,7 @@ Don't try to port everything at once. Build one layer at a time and test after e
 
 Claude Code is good at following this kind of iterative plan. Suggested first prompt to it:
 
-> "Read MAC_PORT_BRIEF.md. I'm on macOS 14 (or whatever version). Start with step 1 of the build order: copy Halo-Windows/ to Halo-Mac/ and update requirements.txt for Mac. Don't try to fix anything platform-specific yet — just get the directory set up and tell me what pip packages I need to install."
+> "Read MAC_PORT_BRIEF.md. I'm on macOS 14 (or whatever version). Start with step 1 of the build order: copy Ruby-Windows/ to Ruby-Mac/ and update requirements.txt for Mac. Don't try to fix anything platform-specific yet — just get the directory set up and tell me what pip packages I need to install."
 
 Then proceed step by step. Each step should end with Claude running the app and confirming it boots cleanly before moving on.
 
@@ -207,7 +207,7 @@ Then proceed step by step. Each step should end with Claude running the app and 
 
 ## What's already done (the Windows version)
 
-As a reference, `Halo-Windows/` has all these features working:
+As a reference, `Ruby-Windows/` has all these features working:
 
 - Voice input (faster-whisper, wake word, VAD, smart prompt with learned vocab)
 - Voice output (edge-tts with SAPI fallback)
@@ -230,14 +230,14 @@ Match this feature set in the Mac port. Don't add new features until parity is r
 
 Before writing any Mac code, read these in order to understand how the Windows version works:
 
-1. `Halo-Windows/app.py` — main orchestrator, the voice → intent → action pipeline
-2. `Halo-Windows/ui_elements.py` — UI scanning (what you'll rewrite)
-3. `Halo-Windows/overlay.py` — cursor overlay (what you'll rewrite)
-4. `Halo-Windows/step_watcher.py` — click detection (what you'll rewrite)
-5. `Halo-Windows/voice_input.py` + `voice_output.py` — speech
-6. `Halo-Windows/video_learner.py` — tutorial learning
-7. `Halo-Windows/agents/executor.py` — how steps are executed
-8. `halo-api/server.ts` + any `api/*.ts` file — backend (unchanged)
+1. `Ruby-Windows/app.py` — main orchestrator, the voice → intent → action pipeline
+2. `Ruby-Windows/ui_elements.py` — UI scanning (what you'll rewrite)
+3. `Ruby-Windows/overlay.py` — cursor overlay (what you'll rewrite)
+4. `Ruby-Windows/step_watcher.py` — click detection (what you'll rewrite)
+5. `Ruby-Windows/voice_input.py` + `voice_output.py` — speech
+6. `Ruby-Windows/video_learner.py` — tutorial learning
+7. `Ruby-Windows/agents/executor.py` — how steps are executed
+8. `ruby-api/server.ts` + any `api/*.ts` file — backend (unchanged)
 
 Then start the build order at step 1.
 

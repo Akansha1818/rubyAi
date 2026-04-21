@@ -3,10 +3,10 @@ name: Build macOS App
 on:
   push:
     branches: [main]
-    paths: ['Halo-macOS/**']
+    paths: ['Ruby-macOS/**']
   pull_request:
     branches: [main]
-    paths: ['Halo-macOS/**']
+    paths: ['Ruby-macOS/**']
 
 jobs:
   build:
@@ -19,10 +19,10 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_15.4.app
 
       - name: Build
-        working-directory: Halo-macOS
+        working-directory: Ruby-macOS
         run: |
-          xcodebuild -project Halo.xcodeproj \
-            -scheme Halo \
+          xcodebuild -project Ruby.xcodeproj \
+            -scheme Ruby \
             -configuration Release \
             -derivedDataPath build \
             -destination "platform=macOS" \
@@ -30,16 +30,16 @@ jobs:
             build
 
       - name: Create DMG
-        working-directory: Halo-macOS
+        working-directory: Ruby-macOS
         run: |
-          APP_PATH="build/Build/Products/Release/Halo.app"
+          APP_PATH="build/Build/Products/Release/Ruby.app"
           if [ -d "$APP_PATH" ]; then
-            hdiutil create -volname "Halo" -srcfolder "$APP_PATH" -ov -format UDZO build/Halo.dmg
+            hdiutil create -volname "Ruby" -srcfolder "$APP_PATH" -ov -format UDZO build/Ruby.dmg
           fi
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
-          name: halo-macos-dmg
-          path: Halo-macOS/build/Halo.dmg
+          name: ruby-macos-dmg
+          path: Ruby-macOS/build/Ruby.dmg
           if-no-files-found: warn

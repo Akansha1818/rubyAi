@@ -84,7 +84,7 @@ class SettingsPage(QScrollArea):
         heading.setProperty("role", "hero")
         outer.addWidget(heading)
 
-        sub = QLabel("Tune Halo to your mic, apps, and taste. Changes apply instantly.")
+        sub = QLabel("Tune Ruby to your mic, apps, and taste. Changes apply instantly.")
         sub.setProperty("role", "muted")
         outer.addWidget(sub)
 

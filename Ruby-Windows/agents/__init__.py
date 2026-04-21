@@ -1,4 +1,4 @@
-"""Halo Multi-Agent System — 5 agents coordinated by control loop."""
+"""Ruby Multi-Agent System — 5 agents coordinated by control loop."""
 
 from agents.planner import PlannerAgent
 from agents.executor import ExecutorAgent

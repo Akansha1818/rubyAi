@@ -22,9 +22,9 @@ export default async function handler(req: Request, res: Response) {
   // Serve a self-extracting HTML page
   const html = `<!DOCTYPE html>
 <html>
-<head><title>Halo — signing in...</title></head>
+<head><title>Ruby — signing in...</title></head>
 <body style="font-family: 'Segoe UI', sans-serif; text-align: center; padding: 80px 40px; background: #F6F2EC; color: #1C1A17;">
-  <h2>Signing you in to Halo...</h2>
+  <h2>Signing you in to Ruby...</h2>
   <p id="status" style="color: #7A7268;">Transferring session to the desktop app...</p>
   <script>
     (function() {
