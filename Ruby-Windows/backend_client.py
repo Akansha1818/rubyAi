@@ -5,7 +5,12 @@ import os
 
 import requests
 
-# Backend URL — configurable via environment variable
+# Backend URL — configurable via environment variable. Defaults to
+# localhost during development. For production builds, either:
+#   (a) deploy ruby-api to Azure and flip this default to
+#       "https://ruby-api.azurewebsites.net", OR
+#   (b) ship the built .exe with RUBY_BACKEND_URL baked into a .env
+#       loaded on startup.
 BACKEND_URL = os.environ.get(
     "RUBY_BACKEND_URL", "http://localhost:3000"
 )

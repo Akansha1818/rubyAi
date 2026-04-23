@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ruby — Privacy Policy</title>
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    background: #F6F2EC; color: #1C1A17; max-width: 720px;
+    margin: 0 auto; padding: 48px 24px; line-height: 1.6;
+  }
+  h1 { font-family: Georgia, serif; font-size: 40px; margin-bottom: 12px; }
+  h2 { font-family: Georgia, serif; font-size: 22px; margin-top: 32px; margin-bottom: 8px; }
+  p { margin-bottom: 14px; }
+  a { color: #7C3AED; }
+  .muted { color: #7A7268; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<h1>Privacy Policy</h1>
+<p class="muted">Last updated: April 2026</p>
+
+<p>Ruby is a voice-driven desktop assistant. This page describes what data Ruby collects, where it's stored, and how you can delete it.</p>
+
+<h2>What Ruby collects</h2>
+<p><strong>Account:</strong> email address and hashed password (via Supabase Auth). Used to sync your routines across devices.</p>
+<p><strong>Routines:</strong> the workflows you record or learn. Stored locally on your device and optionally synced to our database.</p>
+<p><strong>Voice input:</strong> your spoken commands are sent to our backend and relayed to Groq's Whisper API for transcription. Audio is not retained after transcription.</p>
+<p><strong>Screenshots:</strong> when Ruby's vision fallback fires (to locate a UI element the system couldn't find), the relevant part of your screen is sent to our backend and relayed to Groq's vision model. Not retained.</p>
+<p><strong>Browser context (with the extension):</strong> the active tab's URL and page title — only when you give a command that references web content. Never the page body.</p>
+
+<h2>What Ruby does NOT collect</h2>
+<ul>
+  <li>No continuous screen recording.</li>
+  <li>No background mic recording — mic only captures after the wake word.</li>
+  <li>No keystroke logging.</li>
+  <li>No browser history or passwords.</li>
+  <li>No analytics, ad tracking, or third-party trackers.</li>
+</ul>
+
+<h2>Where data is stored</h2>
+<p>Routines and account data live in Supabase (PostgreSQL). Voice and vision requests transit through ruby-api (Azure) to Groq (voice/vision APIs) and Tavily (web search). All traffic is HTTPS.</p>
+
+<h2>Deleting your data</h2>
+<p>Open Ruby → Settings → Account → <strong>Wipe all data</strong>. This deletes every routine, cached setting, and your account from our servers. Irreversible.</p>
+
+<h2>Contact</h2>
+<p>Questions? Email <a href="mailto:hello@ruby.app">hello@ruby.app</a>.</p>
+
+</body>
+</html>

@@ -24,7 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "mic_threshold_normal": 450,
     "mic_threshold_exclusive": 1800,
     "tts_voice": "en-US-AriaNeural",
-    "tts_rate": 0,  # percentage offset, -50..+50
+    "tts_rate": 30,  # percentage offset, -50..+50 (matches old hardcoded +30%)
 
     # Guidance
     "click_radius": 80,

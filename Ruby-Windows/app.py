@@ -2027,6 +2027,53 @@ def shutdown_session():
         pass
 
 
+def sign_out_and_show_auth(current_main_window=None):
+    """Sign out, close the main window, and reopen the auth window —
+    all inside the same QApplication so the process keeps running.
+
+    Called from the Settings → Account → Sign out button."""
+    # Kill any in-flight session
+    shutdown_session()
+    # Tear down sync
+    globals()["sync_client"] = None
+    try:
+        from auth import AuthClient
+        backend_url = backend.base_url if backend else "http://localhost:3000"
+        auth_client = AuthClient(backend_url=backend_url)
+        auth_client.sign_out()
+    except Exception as e:
+        print(f"[ruby] signout failed: {e}", flush=True)
+
+    # Reopen the auth window before closing the main one so Qt's
+    # "last window closed" handler doesn't quit the app.
+    try:
+        from gui.auth.auth_window import AuthWindow
+        from gui.main_window import RubyMainWindow
+        from sync import RoutineSync
+
+        auth_window = AuthWindow(auth_client)
+
+        def _on_signed_in(user: dict):
+            print(f"[ruby] Signed in as {user.get('email', '?')}", flush=True)
+            auth_window.close()
+            sync_client = RoutineSync(auth_client, memory)
+            globals()["sync_client"] = sync_client
+            import threading as _t
+            _t.Thread(target=sync_client.pull_on_launch, daemon=True).start()
+            memory.on_routine_changed(lambda: _sync_push_all(sync_client))
+            new_main = RubyMainWindow(auth_client=auth_client, sync_client=sync_client)
+            new_main.show()
+
+        auth_window.signed_in.connect(_on_signed_in)
+        auth_window.show()
+
+        # Close the main window last so we never have zero visible windows
+        if current_main_window is not None:
+            current_main_window.close()
+    except Exception as e:
+        print(f"[ruby] could not reopen auth window: {e}", flush=True)
+
+
 def advance_step():
     global current_step_index
     current_step_index += 1

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ruby — Voice-driven desktop assistant</title>
+<meta name="description" content="Speak, and Ruby drives any app on your PC. Record routines once, replay them hands-free.">
+<link rel="icon" type="image/png" href="/icon.png">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #F6F2EC; --surface: #FFFFFF; --border: #E8E2D8;
+    --text: #1C1A17; --muted: #7A7268; --accent: #7C3AED;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    background: var(--bg); color: var(--text);
+    min-height: 100vh; display: flex; flex-direction: column;
+  }
+  header {
+    padding: 28px 48px; display: flex; align-items: center; gap: 12px;
+  }
+  header img { width: 36px; height: 36px; }
+  header h1 {
+    font-family: Georgia, "DM Serif Display", serif;
+    font-size: 22px; font-weight: 700;
+  }
+  main {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 40px 48px;
+  }
+  .hero {
+    max-width: 920px; width: 100%;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center;
+  }
+  .hero-left h2 {
+    font-family: Georgia, "DM Serif Display", serif;
+    font-size: 56px; font-weight: 700; line-height: 1.05; letter-spacing: -0.02em;
+    margin-bottom: 20px;
+  }
+  .hero-left p.sub {
+    font-size: 17px; line-height: 1.55; color: var(--muted);
+    margin-bottom: 32px; max-width: 440px;
+  }
+  .download-row {
+    display: flex; gap: 12px; flex-wrap: wrap; align-items: center;
+  }
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 14px 24px; border-radius: 12px;
+    font-size: 15px; font-weight: 600;
+    text-decoration: none; cursor: pointer; border: none;
+    transition: transform 0.08s, background 0.15s;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn-primary { background: var(--text); color: white; }
+  .btn-primary:hover { background: #2E2A25; }
+  .btn-secondary {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+  }
+  .btn-secondary:hover { background: #FAF7F0; border-color: var(--accent); color: var(--accent); }
+  .version-note { font-size: 13px; color: var(--muted); margin-top: 14px; }
+  .hero-right {
+    background: linear-gradient(135deg, #1C1A17 0%, #2E2A25 100%);
+    border-radius: 24px; padding: 48px 36px;
+    aspect-ratio: 1/1; position: relative; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .hero-right h3 {
+    font-family: Georgia, "DM Serif Display", serif;
+    font-size: 30px; color: #F5F1EA; line-height: 1.2; font-weight: 600;
+  }
+  .mock-window {
+    background: #F8F3EA; border-radius: 12px; padding: 14px;
+    margin-top: 20px; flex: 1;
+  }
+  .traffic { display: flex; gap: 6px; margin-bottom: 14px; }
+  .traffic span {
+    width: 10px; height: 10px; border-radius: 50%; display: block;
+  }
+  .traffic span:nth-child(1) { background: #E96F5A; }
+  .traffic span:nth-child(2) { background: #F3BE4F; }
+  .traffic span:nth-child(3) { background: #69BE6B; }
+  .line { height: 6px; background: #8A8070; border-radius: 3px; margin: 10px 0; }
+  .line.highlight { background: var(--accent); width: 55%; }
+  footer {
+    padding: 32px 48px; font-size: 13px; color: var(--muted);
+    border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 20px;
+  }
+  footer a { color: var(--muted); text-decoration: none; margin: 0 12px; }
+  footer a:hover { color: var(--accent); }
+  @media (max-width: 760px) {
+    .hero { grid-template-columns: 1fr; gap: 32px; }
+    .hero-left h2 { font-size: 40px; }
+    header, main, footer { padding-left: 24px; padding-right: 24px; }
+    .hero-right { aspect-ratio: auto; min-height: 280px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <img src="/icon.png" alt="Ruby logo">
+  <h1>Ruby</h1>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="hero-left">
+      <h2>Just speak, and&nbsp;get things&nbsp;done.</h2>
+      <p class="sub">
+        Ruby watches your screen and guides you through any workflow — hands-free.
+        Record a routine once, replay it with your voice. Learn from any YouTube tutorial.
+      </p>
+      <div class="download-row">
+        <a class="btn btn-primary" href="https://github.com/DataVoyager-Aditya/ruby/releases/latest/download/Ruby-Setup.exe">
+          ⬇  Download for Windows
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/DataVoyager-Aditya/ruby/releases">
+          Release notes
+        </a>
+      </div>
+      <p class="version-note">
+        Windows 10 / 11 · 64-bit · ~150 MB · macOS coming soon
+      </p>
+    </div>
+
+    <div class="hero-right">
+      <h3>Ruby remembers<br>every routine.</h3>
+      <div class="mock-window">
+        <div class="traffic"><span></span><span></span><span></span></div>
+        <div class="line" style="width: 85%"></div>
+        <div class="line" style="width: 68%"></div>
+        <div class="line highlight"></div>
+        <div class="line" style="width: 76%"></div>
+        <div class="line" style="width: 52%"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div>© Ruby 2026</div>
+  <div>
+    <a href="/privacy.html">Privacy</a>
+    <a href="/terms.html">Terms</a>
+    <a href="https://github.com/DataVoyager-Aditya/ruby">GitHub</a>
+  </div>
+</footer>
+
+</body>
+</html>

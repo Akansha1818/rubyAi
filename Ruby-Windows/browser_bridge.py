@@ -84,7 +84,18 @@ def get_browser_elements() -> list[dict]:
 def get_active_browser_page() -> dict:
     """Return {url, title} for the currently-scanned browser page, or None
     if the data is stale / no browser scan has happened recently.
+
+    Honors settings.browser_context_enabled — returns None when the user
+    has disabled browser context in the Settings modal, regardless of
+    what the extension has posted. That way the planner/executor treats
+    the browser like any other app (no page-aware grounding).
     """
+    try:
+        from settings import settings as _s
+        if not _s.get("browser_context_enabled", True):
+            return None
+    except Exception:
+        pass
     with _lock:
         age = time.time() - _browser_page["last_update"]
         if age > STALE_AFTER_SEC or not _browser_page["url"]:

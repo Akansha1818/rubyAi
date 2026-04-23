@@ -31,7 +31,7 @@ Claude Code will work through the phases. Do not let it skip phases or claim a f
 
 ## 0 — What Ruby is (one paragraph)
 
-Ruby is a voice-driven desktop assistant. User says *"Ruby, add a table in Word"* — Ruby scans the UI tree of the foreground app, asks an LLM for ordered steps, animates a glowing orange cursor to each element, waits for the user to actually click (action-gated), advances. Also learns routines from recorded clicks (*"Ruby, record my export routine"*) and from narrated YouTube tutorials (*"Ruby, watch this tutorial and save it as my export flow"*). Replays hands-free. Has a PySide6 control panel for managing routines, a Wispr Flow-style auth screen, OTP email verification, Google OAuth, cloud sync, and settings.
+Ruby is a voice-driven desktop assistant. User says *"Ruby, add a table in Word"* — Ruby scans the UI tree of the foreground app, asks an LLM for ordered steps, animates a glowing hot-pink cursor to each element, waits for the user to actually click (action-gated), advances. Also learns routines from recorded clicks (*"Ruby, record my export routine"*) and from narrated YouTube tutorials (*"Ruby, watch this tutorial and save it as my export flow"*). Replays hands-free. Has a PySide6 control panel for managing routines, a Wispr Flow-style auth screen, OTP email verification, Google OAuth, cloud sync, and settings.
 
 ---
 
@@ -314,7 +314,8 @@ class RubyOverlay:
     def hide_cursor(self) -> None: ...
     def show_loading(self, text: str) -> None: ...
     def clear_loading(self) -> None: ...
-    def is_loading: bool  # property
+    def show_error(self, message: str) -> None: ...
+    is_loading: bool  # public property
 ```
 
 Implementation options (pick ONE):
@@ -322,15 +323,80 @@ Implementation options (pick ONE):
 **Option A — NSWindow transparent overlay (cleanest):**
 - `NSWindow` borderless, `setLevel_(NSScreenSaverWindowLevel)` so it floats above everything including the menu bar.
 - `setOpaque_(False)`, `setBackgroundColor_(NSColor.clearColor())`, `setIgnoresMouseEvents_(True)` so clicks pass through.
-- An `NSView` subclass with `drawRect:` draws the cursor circle + pulse ring + step text pill.
+- An `NSView` subclass with `drawRect:` draws the cursor + step text pill.
 - Animate via `QTimer` (PySide6) or `NSTimer` — whichever; tick at 60 FPS, interpolate position.
-- Pulsing alpha for the "locating" state: `170 + 60 * sin(phase)` with phase incremented per tick.
+- Pulsing alpha for the "locating" state: `200 + 50 * sin(phase)` with phase incremented per tick.
 
 **Option B — PySide6 frameless `QWidget` with `Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.Tool | Qt.WA_TranslucentBackground`:**
 - Simpler if the rest of the GUI is Qt.
 - Caveat: Qt's always-on-top doesn't always beat the macOS menu bar. If the cursor has to point at a menu bar item, you need NSWindow anyway. Start with Qt, fall back to NSWindow only if you hit the menu-bar case.
 
 The Windows overlay uses pygame + Win32 layered windows. **Don't port pygame** — use Qt or NSWindow.
+
+#### Visual design — match exactly
+
+The overlay is the single most visible piece of Ruby. Match the Windows reference in [Ruby-Windows/overlay.py](Ruby-Windows/overlay.py) pixel-for-pixel.
+
+**Palette (same across both platforms):**
+
+```
+BRAND_COLOR        = (255,  20, 120)   # #FF1478 — hot pink, main fill
+BRAND_HIGHLIGHT    = (255, 140, 190)   # lighter pink for highlights
+BRAND_SHADOW       = (200,  10,  90)   # deeper edge
+BRAND_COLOR_ALPHA  = (255,  20, 120, 240)   # pill fill at ~94% opacity
+ERROR_COLOR        = (220,  50,  50, 240)
+```
+
+**Cursor shape — flat hot-pink filled arrow with a soft pink halo.**
+
+- Sharp triangular pointer tip at the top-left.
+- Plump body flaring into the lower-right with a small tail notch.
+- Solid `BRAND_COLOR` fill, antialiased outline in the same color (no white outline, no gradient).
+- 3-pass outer halo: inflate the polygon by `+7px, +4px, +1px` and fill with `(255, 20, 120, 45)`, `(255, 20, 120, 75)`, `(255, 20, 120, 110)` respectively, painted bottom-up before the flat body.
+- Design-space polygon (scale by `CURSOR_SCALE = 2.4`, translate by `(ox, oy) = (8, 8)` for halo padding):
+  ```
+  (0.5, 1.0), (1.5, 18.0), (8.5, 15.0),
+  (12.5, 22.0), (15.5, 20.0), (11.0, 12.0), (17.5, 8.5)
+  ```
+- Cursor TIP sits at the click-target coordinate (not the centroid).
+
+**Helper both platforms need:**
+```python
+@staticmethod
+def _inflate_polygon(pts, pad):
+    """Push each vertex outward from the centroid by `pad` pixels.
+    Used for the halo-glow layering."""
+    cx = sum(p[0] for p in pts) / len(pts)
+    cy = sum(p[1] for p in pts) / len(pts)
+    out = []
+    for x, y in pts:
+        dx, dy = x - cx, y - cy
+        length = max(0.01, (dx*dx + dy*dy) ** 0.5)
+        out.append((int(x + dx/length * pad), int(y + dy/length * pad)))
+    return out
+```
+
+**Step-label pill — hot pink, fully rounded, white text, with halo glow:**
+- Background `BRAND_COLOR_ALPHA` (or error-red, or pulse during loading).
+- Fully rounded: `radius = box_h / 2`.
+- Horizontal padding 24px, vertical padding 12px.
+- Text rendered in white, ~14px semibold.
+- Position: to the right of the cursor by `(cw - 6, ch * 0.25)`. If pill would spill off right edge, flip left of the cursor. If pill would spill off bottom, snap to `screen_h - box_h - 10`.
+- Halo glow around the pill: paint the pill surface inside a larger sub-surface with 14px padding, then draw 3 expanded rounded rects with alpha `32, 55, 90` (outer → inner) in the same brand color before stamping the solid pill on top.
+
+**Loading pulse — the "reload" animation you see between steps:**
+- `show_loading(text)` flips `is_loading = True` and sets `step_text = text`.
+- While loading, the pill's fill alpha pulses via `alpha = int(200 + 50 * sin(self._loading_phase))` where `_loading_phase += 0.08` per frame.
+- Fires at the top of every `run_step_with_critic()` call in `app.py` — `overlay.show_loading(f"Locating: {step_text[:40]}")`.
+- Cleared by `animate_to()` which sets `is_loading = False`.
+
+**Error state:**
+- `show_error(message)` swaps the pill to `ERROR_COLOR`, shows the message, and auto-clears after 3 seconds via a `threading.Timer`.
+
+**Transparency trick:**
+- Windows uses a color-key transparent pygame window. On macOS use a genuinely transparent `NSWindow` / `QWidget` — no color key needed. Skip the `TRANSPARENT_COLOR` constant and the `pygame.display.set_mode` magenta-key pattern entirely.
+
+**Rendering cadence:** 30 FPS is fine. Interpolate cursor position with easing: `self.cursor_x += (self.target_x - self.cursor_x) * 0.12` each frame.
 
 ### `platform_mac/browser_bridge.py`
 
@@ -603,7 +669,10 @@ Claude Code: after each phase, verify this list. If any box is ❌, fix before m
 - [ ] Browser hybrid: vision describes, DOM locates (do NOT use vision coords on browser steps).
 - [ ] Cache gate: `confidence > 0.85 AND cached AND target_plausible AND cache_coords_valid` before trusting cached coordinates.
 - [ ] Alias cache is checked BEFORE calling /api/target-aliases; endpoint is hit at most once per unique (app, target) ever.
-- [ ] Loading pulse appears at top of every step transition via `overlay.show_loading(...)`.
+- [ ] Loading pulse appears at top of every step transition via `overlay.show_loading(...)`, pulsing alpha via `200 + 50 * sin(phase)`.
+- [ ] Cursor renders as a flat hot-pink (#FF1478) triangular arrow with a soft pink halo. No white outline, no gradients.
+- [ ] Step pill is fully rounded, hot-pink, white text, with a 3-pass pink halo glow around it.
+- [ ] `show_error(msg)` flips pill to red and auto-clears after 3s.
 - [ ] Mute mic button in sidebar is hidden when session stopped; appears when Start clicked; flips label on toggle.
 - [ ] Password fields have eye toggle.
 - [ ] OTP screen has 6 boxes, paste distributes, backspace jumps back, auto-submits at 6/6.

@@ -30,10 +30,17 @@ SWP_NOACTIVATE = 0x0010
 class RubyOverlay:
     """Pygame-based transparent overlay with animated guide cursor."""
 
-    TRANSPARENT_COLOR = (255, 0, 128)  # Magenta — unlikely to appear in cursor
-    BRAND_COLOR = (245, 106, 60)  # #F56A3C
-    BRAND_COLOR_ALPHA = (245, 106, 60, 230)  # ~90% opacity for pill
-    CURSOR_SCALE = 2.2  # SVG is 23x24 — scale up for visibility
+    # Chroma key for Win32 layered-window transparency. Must be a color
+    # that CANNOT appear in any anti-aliased blend of our pink palette,
+    # otherwise edge pixels leak through. Pure cyan (0,255,255) is far
+    # from any pink in RGB space — safe.
+    TRANSPARENT_COLOR = (0, 255, 255)
+    # Brand: hot pink (Wonder-style filled cursor + pill).
+    BRAND_COLOR = (255, 20, 120)          # #FF1478 main hot pink
+    BRAND_HIGHLIGHT = (255, 140, 190)     # lighter pink for gloss highlight
+    BRAND_SHADOW = (200, 10, 90)          # deeper edge
+    BRAND_COLOR_ALPHA = (255, 20, 120, 240)  # pill fill
+    CURSOR_SCALE = 1.3  # SVG is 21x22 — scale up so it's visible on screen
 
     def __init__(self):
         self.cursor_x = -100.0
@@ -102,17 +109,51 @@ class RubyOverlay:
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
         )
 
-        # "SF Pro Rounded" falls back on Windows — try a few rounded options
+        # Bundled Instrument Sans Medium. Loaded from the TTF file
+        # directly so we don't depend on system-installed fonts.
+        font_path = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "assests", "fonts", "InstrumentSans-Medium.ttf",
+        )
         font = None
-        for fname in ("SF Pro Rounded", "SF Pro Display", "Segoe UI Variable", "Segoe UI"):
+
+        def _try_font(loader, label):
+            """Load a font and verify it actually renders. pygame can hand
+            back a font object that fails on every call (NULL pointer
+            crash) when SDL_ttf can't parse the file or the size is bad."""
             try:
-                font = pygame.font.SysFont(fname, 18, bold=False)
-                if font:
-                    break
-            except Exception:
-                continue
+                f = loader()
+            except Exception as e:
+                print(f"[overlay] {label} load failed: {e}", flush=True)
+                return None
+            if f is None:
+                return None
+            try:
+                _ = f.size(" ")
+                _ = f.render("A", True, (255, 255, 255))
+            except Exception as e:
+                print(f"[overlay] {label} loaded but unusable: {e}", flush=True)
+                return None
+            return f
+
+        if os.path.isfile(font_path):
+            font = _try_font(lambda: pygame.font.Font(font_path, 18),
+                             "Instrument Sans (bundled)")
+        else:
+            print(f"[overlay] font file not found: {font_path}", flush=True)
+
         if font is None:
-            font = pygame.font.SysFont("Segoe UI", 18)
+            font = _try_font(lambda: pygame.font.SysFont("Helvetica", 18),
+                             "Helvetica")
+        if font is None:
+            font = _try_font(lambda: pygame.font.SysFont("Arial", 18), "Arial")
+        if font is None:
+            font = _try_font(lambda: pygame.font.SysFont("Segoe UI", 18),
+                             "Segoe UI")
+        if font is None:
+            # Last resort — pygame's default font. Always works.
+            font = pygame.font.Font(None, 22)
+            print("[overlay] using pygame default font", flush=True)
 
         # Pre-render the cursor SVG shape onto a surface with per-pixel alpha
         cursor_surf = self._build_cursor_surface()
@@ -141,46 +182,84 @@ class RubyOverlay:
                 cw, ch = cursor_surf.get_size()
                 screen.blit(cursor_surf, (x, y))
 
-                # Pill-shaped text box next to cursor
+                # Hot-pink pill with white text — clean, no halo.
                 if self.step_text:
                     text = self.step_text
-                    text_surf = font.render(text, True, (255, 255, 255))
-                    tw, th = text_surf.get_size()
+
+                    # Manual letter-spacing — pygame.font has no built-in
+                    # tracking, so we render each glyph separately and
+                    # insert a few px between them. Spaces are handled as
+                    # a fixed-width spacer because pygame's font.render
+                    # returns NULL for ' ' on some builds.
+                    letter_spacing = 1
+                    space_w = font.size(" ")[0] or font.get_height() // 3
+                    glyph_surfs = []
+                    widths = []
+                    for c in text:
+                        if c == " " or not c.strip():
+                            glyph_surfs.append(None)
+                            widths.append(space_w)
+                            continue
+                        try:
+                            g = font.render(c, True, (255, 255, 255))
+                            glyph_surfs.append(g)
+                            widths.append(g.get_width())
+                        except Exception:
+                            glyph_surfs.append(None)
+                            widths.append(space_w)
+                    th = max(
+                        (g.get_height() for g in glyph_surfs if g is not None),
+                        default=font.get_height(),
+                    )
+                    tw = sum(widths) + letter_spacing * max(0, len(widths) - 1)
+                    text_surf = pygame.Surface((max(1, tw), th), pygame.SRCALPHA)
+                    cx_draw = 0
+                    for g, gw in zip(glyph_surfs, widths):
+                        if g is not None:
+                            text_surf.blit(g, (cx_draw, 0))
+                        cx_draw += gw + letter_spacing
 
                     pad_x = 22
                     pad_y = 12
                     box_w = tw + pad_x * 2
                     box_h = th + pad_y * 2
-                    radius = int(box_h / 2)  # fully rounded pill
+                    radius = int(box_h / 2)
 
-                    # Position — offset from cursor tip
-                    lx = x + cw - 6
-                    ly = y + int(ch * 0.25)
+                    # Anchor the pill's top-left corner near the cursor's
+                    # tail (bottom-right of the cursor image). The SVG's
+                    # tail sits at roughly (88%, 88%) of its bounding box.
+                    tail_x = x + int(cw * 0.88)
+                    tail_y = y + int(ch * 0.88)
+                    CURSOR_PILL_GAP_X = 4
+                    CURSOR_PILL_GAP_Y = 4
+                    lx = tail_x + CURSOR_PILL_GAP_X
+                    ly = tail_y + CURSOR_PILL_GAP_Y
                     if lx + box_w > sw:
-                        lx = x - box_w - 6
+                        lx = x - box_w - CURSOR_PILL_GAP_X
                     if ly + box_h > sh:
                         ly = sh - box_h - 10
+                    if ly < 0:
+                        ly = 0
 
-                    # Draw pill with alpha onto a sub-surface.
-                    # Loading: pulse alpha between 140 and 230 for a "thinking"
-                    # effect so user knows Ruby is working, not stuck.
-                    pill = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
+                    # Loading: pulse alpha so user sees Ruby is working
                     if self.is_error:
-                        pill_color = (220, 50, 50, 230)
+                        pill_color = (220, 50, 50, 240)
                     elif self.is_loading:
                         self._loading_phase += 0.08
-                        alpha = int(170 + 60 * math.sin(self._loading_phase))
+                        alpha = int(200 + 50 * math.sin(self._loading_phase))
                         r, g, b = self.BRAND_COLOR
                         pill_color = (r, g, b, alpha)
                     else:
                         pill_color = self.BRAND_COLOR_ALPHA
+
+                    pill_surf = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
                     pygame.draw.rect(
-                        pill,
+                        pill_surf,
                         pill_color,
                         pygame.Rect(0, 0, box_w, box_h),
                         border_radius=radius,
                     )
-                    screen.blit(pill, (lx, ly))
+                    screen.blit(pill_surf, (lx, ly))
                     screen.blit(text_surf, (lx + pad_x, ly + pad_y))
 
                 # Keep topmost periodically
@@ -195,43 +274,65 @@ class RubyOverlay:
         pygame.quit()
 
     def _build_cursor_surface(self):
-        """Rasterize the Ruby arrow cursor (from the provided SVG).
-
-        The SVG viewBox is 23x24 with the arrow tip near (0, 2) and the
-        body sweeping to the lower-right. We approximate it as a filled
-        rounded polygon scaled by CURSOR_SCALE."""
+        """Draw the Ruby cursor with pygame primitives — no Qt dependency
+        so we don't fight with app.py's QApplication. Polygon traced from
+        assests/ruby-cursor.svg's 4 main control points (the SVG curves
+        are subtle; a straight-line polygon reads identically at this size)."""
         s = self.CURSOR_SCALE
-        w = int(24 * s) + 8
-        h = int(26 * s) + 8
-        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        # SVG viewBox: 21 x 22. Add 4px margin for the white outline.
+        margin = 4
+        out_w = int(21 * s) + margin * 2
+        out_h = int(22 * s) + margin * 2
+        surf = pygame.Surface((out_w, out_h), pygame.SRCALPHA)
 
-        # SVG anchor points (sampled from the path)
-        # Tip of arrow is near (0.03, 2.77). Shift so tip sits at (2, 2) on surface.
-        ox, oy = 2.0, 2.0
-        pts_svg = [
-            (0.03, 2.77),    # tip (upper-left)
-            (3.09, 21.69),   # tail bottom
-            (7.47, 22.57),   # inner curve toward right
-            (11.92, 15.41),  # right notch
-            (13.42, 14.34),  # right shoulder
-            (21.12, 12.60),  # far right tip
-            (21.54, 8.09),   # top-right
-            (3.33, 0.20),    # top near tip
+        # 4 main vertices of the SVG path, scaled and offset by margin
+        svg_pts = [
+            (0.53, 1.38),    # top-left tip (sharp arrow point)
+            (19.64, 9.24),   # right tip
+            (12.12, 13.16),  # inner bend (the "shoulder" between right tip and bottom tail)
+            (7.29, 20.73),   # bottom tip (the tail)
         ]
-        pts = [(int(px * s + ox), int(py * s + oy)) for (px, py) in pts_svg]
+        body_pts = [
+            (int(px * s + margin), int(py * s + margin))
+            for (px, py) in svg_pts
+        ]
 
-        # Soft glow — draw slightly larger translucent polygon underneath
-        glow_surf = pygame.Surface((w, h), pygame.SRCALPHA)
-        pygame.draw.polygon(glow_surf, (245, 106, 60, 70), pts)
-        # Cheap glow: blit a few offset copies
-        for dx, dy in ((-2, -2), (2, -2), (-2, 2), (2, 2), (0, 3)):
-            surf.blit(glow_surf, (dx, dy))
+        # White outline that traces the polygon EDGE-BY-EDGE so the inner
+        # concave corner (the "shoulder" between the right tip and the
+        # tail) follows the notch instead of cutting a straight chord.
+        # _inflate_polygon was wrong for concave shapes — it pushes the
+        # concave vertex outward and erases the notch.
+        outline_w = max(3, int(s * 2.5))
+        # First a slightly larger filled pink polygon underneath the outline
+        # so anti-aliased edge pixels blend pink->white->transparent rather
+        # than pink->transparent (which leaves a hard edge).
+        pygame.draw.lines(surf, (255, 255, 255, 255), True, body_pts, outline_w)
+        # Round the line joins by stamping a white circle at each vertex
+        for vx, vy in body_pts:
+            pygame.draw.circle(surf, (255, 255, 255, 255), (vx, vy), outline_w // 2)
 
-        # Main filled arrow
-        pygame.draw.polygon(surf, self.BRAND_COLOR, pts)
-        # Antialiased outline for smoother edges
-        pygame.draw.aalines(surf, self.BRAND_COLOR, True, pts)
+        # Hot pink fill (#FF1E80 from the SVG)
+        fill_color = (255, 30, 128)
+        pygame.draw.polygon(surf, fill_color, body_pts)
+        pygame.draw.aalines(surf, fill_color, True, body_pts)
         return surf
+
+    @staticmethod
+    def _inflate_polygon(pts, pad):
+        """Cheap polygon inflate: push each vertex outward from the centroid."""
+        if not pts:
+            return pts
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        out = []
+        for x, y in pts:
+            dx = x - cx
+            dy = y - cy
+            length = max(0.01, (dx * dx + dy * dy) ** 0.5)
+            nx = dx / length
+            ny = dy / length
+            out.append((int(x + nx * pad), int(y + ny * pad)))
+        return out
 
     def animate_to(self, x: float, y: float, label: str = ""):
         self.target_x = x
@@ -248,7 +349,7 @@ class RubyOverlay:
         self.visible = True
 
     def show_loading(self, text: str = "Locating the element..."):
-        """Show a pulsing orange pill near the current cursor position
+        """Show a pulsing pink pill near the current cursor position
         while Ruby is finding the target element. Lets the user know
         Ruby is working instead of stuck."""
         self.is_loading = True

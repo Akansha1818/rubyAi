@@ -15,10 +15,40 @@ except ImportError:
 
 
 class VoiceOutputManager:
-    """TTS using edge-tts. Can be killed mid-speech."""
+    """TTS using edge-tts. Can be killed mid-speech.
+
+    Voice + rate read from `settings` live so the user can change them
+    from the Settings modal without restarting Ruby. `VOICE` is kept as
+    a class-level default for the one code path that reads it before
+    settings is imported (the "[tts] Ready" log line)."""
 
     is_speaking = False
     VOICE = "en-US-AriaNeural"
+    DEFAULT_RATE_PCT = 30  # fallback if settings.tts_rate is missing
+
+    @staticmethod
+    def _current_voice() -> str:
+        try:
+            from settings import settings as _s
+            v = _s.get("tts_voice")
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        except Exception:
+            pass
+        return VoiceOutputManager.VOICE
+
+    @staticmethod
+    def _current_rate_str() -> str:
+        """edge-tts rate format: '+30%', '-10%', '+0%'."""
+        try:
+            from settings import settings as _s
+            pct = int(_s.get("tts_rate", VoiceOutputManager.DEFAULT_RATE_PCT))
+        except Exception:
+            pct = VoiceOutputManager.DEFAULT_RATE_PCT
+        # Clamp to edge-tts valid range
+        pct = max(-50, min(100, pct))
+        sign = "+" if pct >= 0 else ""
+        return f"{sign}{pct}%"
     # Rolling buffer of recently-spoken phrases so the voice input layer
     # can filter out its own TTS echoes ("I said X, then heard X — drop it").
     recent_tts: list[tuple[float, str]] = []
@@ -141,7 +171,10 @@ class VoiceOutputManager:
             tmppath = f.name
 
         try:
-            communicate = edge_tts.Communicate(text, self.VOICE, rate="+30%")
+            # Read voice + rate fresh so settings changes take effect live
+            voice = self._current_voice()
+            rate = self._current_rate_str()
+            communicate = edge_tts.Communicate(text, voice, rate=rate)
             # Hard 6-second timeout on the WebSocket download — if Microsoft's
             # speech server is slow/unreachable, bail fast so the caller can
             # fall back to SAPI instead of hanging for 30+ seconds.

@@ -3,13 +3,12 @@
 Layout:
   ┌────────────────────────┬──────────────────────────────────────┐
   │  SETTINGS              │  Account                             │
-  │  ▸ General             │                                      │
-  │  ▸ Voice               │  Email     user@email.com            │
-  │  ▸ Guidance            │                                      │
-  │  ▸ Appearance          │  Profile   ●                         │
+  │  ▸ Voice               │                                      │
+  │  ▸ Guidance            │  Email     user@email.com            │
   │                        │                                      │
-  │  ACCOUNT               │  [Sign out]  [Delete account]  [Save]│
+  │  ACCOUNT               │  Profile   ●                         │
   │  ● Account             │                                      │
+  │                        │  [Sign out]  [Delete account]  [Save]│
   └────────────────────────┴──────────────────────────────────────┘
 """
 
@@ -86,22 +85,6 @@ class _SliderWithValue(QWidget):
 # ─────────────────────────────────────────────────────────────────────
 # Content pages
 # ─────────────────────────────────────────────────────────────────────
-
-class _GeneralPage(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 32, 40, 32)
-        layout.setSpacing(4)
-        title = QLabel("General")
-        title.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 26px;")
-        layout.addWidget(title)
-        layout.addSpacing(12)
-        info = QLabel("General settings for Ruby.")
-        info.setStyleSheet("color: #7A7268; font-size: 13px;")
-        layout.addWidget(info)
-        layout.addStretch(1)
-
 
 class _VoicePage(QWidget):
     def __init__(self, parent=None):
@@ -242,9 +225,35 @@ class _AccountPage(QWidget):
         layout.addLayout(footer)
 
     def _sign_out(self):
+        """Sign out, close the main window + modal, return to the auth
+        screen. The process keeps running so voice + overlay stay alive
+        during the transition."""
+        # Walk up to find the SettingsModal (QDialog) and its parent main window
+        modal = self
+        while modal is not None and not isinstance(modal, QDialog):
+            modal = modal.parent()
+        main_window = modal.parent() if modal is not None else None
+
+        # Close the modal first so focus returns cleanly before the
+        # main window gets torn down.
+        if modal is not None:
+            try:
+                modal.accept()
+            except Exception:
+                modal.close()
+
+        try:
+            from gui.main_window import get_app_module
+            app = get_app_module()
+            if app is not None and hasattr(app, "sign_out_and_show_auth"):
+                app.sign_out_and_show_auth(main_window)
+                return
+        except Exception as e:
+            print(f"[settings] signout routing failed: {e}", flush=True)
+
+        # Fallback: old behavior if something went wrong
         if self._auth:
             self._auth.sign_out()
-        # Close the whole app — re-launch shows the auth window
         from PySide6.QtWidgets import QApplication
         QApplication.instance().quit()
 
@@ -310,7 +319,7 @@ class SettingsModal(QDialog):
         sl.addWidget(_SectionLabel("SETTINGS"))
 
         self._navs = []
-        pages = ["General", "Voice", "Guidance"]
+        pages = ["Voice", "Guidance"]
         for i, name in enumerate(pages):
             btn = _NavItem(name)
             btn.clicked.connect(lambda _, idx=i: self._switch(idx))
@@ -336,13 +345,12 @@ class SettingsModal(QDialog):
         # ── Content stack ──
         self._stack = QStackedWidget()
         self._stack.setStyleSheet(f"background: {p.surface};")
-        self._stack.addWidget(_GeneralPage())
         self._stack.addWidget(_VoicePage())
         self._stack.addWidget(_GuidancePage())
         self._stack.addWidget(_AccountPage(auth_client=auth_client))
         layout.addWidget(self._stack, 1)
 
-        # Default to General
+        # Default to Voice
         self._switch(0)
 
     def _switch(self, idx: int):
