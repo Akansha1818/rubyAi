@@ -1,4 +1,3 @@
-"""Screenshot capture using mss, resized to max 1280px wide."""
 
 import base64
 import io
@@ -6,13 +5,10 @@ import io
 import mss
 from PIL import Image
 
-# Store the scale factor so coordinates can be converted back
 _scale_x = 1.0
 _scale_y = 1.0
 
-
 def capture_screenshot() -> str:
-    """Capture the primary monitor, resize, return as base64 JPEG."""
     global _scale_x, _scale_y
 
     with mss.mss() as sct:
@@ -37,7 +33,5 @@ def capture_screenshot() -> str:
         pil_img.save(buffer, format="JPEG", quality=80)
         return base64.b64encode(buffer.getvalue()).decode("utf-8")
 
-
 def scale_coords(x: int, y: int) -> tuple[int, int]:
-    """Convert coordinates from screenshot space to actual screen space."""
     return int(x * _scale_x), int(y * _scale_y)

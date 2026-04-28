@@ -1,5 +1,3 @@
-"""Transparent always-on-top overlay using pygame + Win32.
-Non-blocking — runs in a background thread."""
 
 import ctypes
 import ctypes.wintypes
@@ -8,39 +6,30 @@ import math
 import time
 import os
 
-# Suppress pygame welcome message
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 import pygame
 
 user32 = ctypes.windll.user32
 
-# Win32 constants
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x80000
 WS_EX_TRANSPARENT = 0x20
 WS_EX_TOPMOST = 0x8
 WS_EX_TOOLWINDOW = 0x80
 LWA_COLORKEY = 0x1
-HWND_TOPMOST = ctypes.wintypes.HWND(-1)  # Must be HWND type, not plain int
+HWND_TOPMOST = ctypes.wintypes.HWND(-1)
 SWP_NOMOVE = 0x0002
 SWP_NOSIZE = 0x0001
 SWP_NOACTIVATE = 0x0010
 
-
 class RubyOverlay:
-    """Pygame-based transparent overlay with animated guide cursor."""
 
-    # Chroma key for Win32 layered-window transparency. Must be a color
-    # that CANNOT appear in any anti-aliased blend of our pink palette,
-    # otherwise edge pixels leak through. Pure cyan (0,255,255) is far
-    # from any pink in RGB space — safe.
     TRANSPARENT_COLOR = (0, 255, 255)
-    # Brand: hot pink (Wonder-style filled cursor + pill).
-    BRAND_COLOR = (255, 20, 120)          # #FF1478 main hot pink
-    BRAND_HIGHLIGHT = (255, 140, 190)     # lighter pink for gloss highlight
-    BRAND_SHADOW = (200, 10, 90)          # deeper edge
-    BRAND_COLOR_ALPHA = (255, 20, 120, 240)  # pill fill
-    CURSOR_SCALE = 1.3  # SVG is 21x22 — scale up so it's visible on screen
+    BRAND_COLOR = (255, 20, 120)
+    BRAND_HIGHLIGHT = (255, 140, 190)
+    BRAND_SHADOW = (200, 10, 90)
+    BRAND_COLOR_ALPHA = (255, 20, 120, 240)
+    CURSOR_SCALE = 1.3
 
     def __init__(self):
         self.cursor_x = -100.0
@@ -62,7 +51,6 @@ class RubyOverlay:
         self._thread.start()
 
     def _run(self):
-        # Make DPI aware so we get real screen resolution
         try:
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
         except Exception:
@@ -71,33 +59,27 @@ class RubyOverlay:
             except Exception:
                 pass
 
-        # Get real screen size
         sw = user32.GetSystemMetrics(0)
         sh = user32.GetSystemMetrics(1)
         print(f"[overlay] Screen: {sw}x{sh}", flush=True)
 
-        # Init pygame with no frame
         os.environ["SDL_VIDEO_WINDOW_POS"] = "0,0"
         pygame.init()
         screen = pygame.display.set_mode((sw, sh), pygame.NOFRAME)
         pygame.display.set_caption("Ruby")
 
-        # Get the pygame window handle
         hwnd = pygame.display.get_wm_info()["window"]
 
-        # Make it layered, transparent, click-through, topmost, no taskbar
         style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
         user32.SetWindowLongW(
             hwnd, GWL_EXSTYLE,
             style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW
         )
 
-        # Set color key transparency — TRANSPARENT_COLOR pixels become invisible
         r, g, b = self.TRANSPARENT_COLOR
         colorref = r | (g << 8) | (b << 16)
         user32.SetLayeredWindowAttributes(hwnd, colorref, 0, LWA_COLORKEY)
 
-        # Force topmost with proper argtypes
         user32.SetWindowPos.argtypes = [
             ctypes.wintypes.HWND, ctypes.wintypes.HWND,
             ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -109,8 +91,6 @@ class RubyOverlay:
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
         )
 
-        # Bundled Instrument Sans Medium. Loaded from the TTF file
-        # directly so we don't depend on system-installed fonts.
         font_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "assests", "fonts", "InstrumentSans-Medium.ttf",
@@ -118,9 +98,6 @@ class RubyOverlay:
         font = None
 
         def _try_font(loader, label):
-            """Load a font and verify it actually renders. pygame can hand
-            back a font object that fails on every call (NULL pointer
-            crash) when SDL_ttf can't parse the file or the size is bad."""
             try:
                 f = loader()
             except Exception as e:
@@ -151,11 +128,9 @@ class RubyOverlay:
             font = _try_font(lambda: pygame.font.SysFont("Segoe UI", 18),
                              "Segoe UI")
         if font is None:
-            # Last resort — pygame's default font. Always works.
             font = pygame.font.Font(None, 22)
             print("[overlay] using pygame default font", flush=True)
 
-        # Pre-render the cursor SVG shape onto a surface with per-pixel alpha
         cursor_surf = self._build_cursor_surface()
         clock = pygame.time.Clock()
 
@@ -166,11 +141,9 @@ class RubyOverlay:
                 if event.type == pygame.QUIT:
                     self._running = False
 
-            # Clear with transparent color
             screen.fill(self.TRANSPARENT_COLOR)
 
             if self.visible:
-                # Smooth interpolation
                 ease = 0.12
                 self.cursor_x += (self.target_x - self.cursor_x) * ease
                 self.cursor_y += (self.target_y - self.cursor_y) * ease
@@ -178,19 +151,12 @@ class RubyOverlay:
                 x = int(self.cursor_x)
                 y = int(self.cursor_y)
 
-                # Blit the SVG cursor — tip of arrow at (x, y)
                 cw, ch = cursor_surf.get_size()
                 screen.blit(cursor_surf, (x, y))
 
-                # Hot-pink pill with white text — clean, no halo.
                 if self.step_text:
                     text = self.step_text
 
-                    # Manual letter-spacing — pygame.font has no built-in
-                    # tracking, so we render each glyph separately and
-                    # insert a few px between them. Spaces are handled as
-                    # a fixed-width spacer because pygame's font.render
-                    # returns NULL for ' ' on some builds.
                     letter_spacing = 1
                     space_w = font.size(" ")[0] or font.get_height() // 3
                     glyph_surfs = []
@@ -225,9 +191,6 @@ class RubyOverlay:
                     box_h = th + pad_y * 2
                     radius = int(box_h / 2)
 
-                    # Anchor the pill's top-left corner near the cursor's
-                    # tail (bottom-right of the cursor image). The SVG's
-                    # tail sits at roughly (88%, 88%) of its bounding box.
                     tail_x = x + int(cw * 0.88)
                     tail_y = y + int(ch * 0.88)
                     CURSOR_PILL_GAP_X = 4
@@ -241,7 +204,6 @@ class RubyOverlay:
                     if ly < 0:
                         ly = 0
 
-                    # Loading: pulse alpha so user sees Ruby is working
                     if self.is_error:
                         pill_color = (220, 50, 50, 240)
                     elif self.is_loading:
@@ -262,7 +224,6 @@ class RubyOverlay:
                     screen.blit(pill_surf, (lx, ly))
                     screen.blit(text_surf, (lx + pad_x, ly + pad_y))
 
-                # Keep topmost periodically
                 user32.SetWindowPos(
                     hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
@@ -274,44 +235,28 @@ class RubyOverlay:
         pygame.quit()
 
     def _build_cursor_surface(self):
-        """Draw the Ruby cursor with pygame primitives — no Qt dependency
-        so we don't fight with app.py's QApplication. Polygon traced from
-        assests/ruby-cursor.svg's 4 main control points (the SVG curves
-        are subtle; a straight-line polygon reads identically at this size)."""
         s = self.CURSOR_SCALE
-        # SVG viewBox: 21 x 22. Add 4px margin for the white outline.
         margin = 4
         out_w = int(21 * s) + margin * 2
         out_h = int(22 * s) + margin * 2
         surf = pygame.Surface((out_w, out_h), pygame.SRCALPHA)
 
-        # 4 main vertices of the SVG path, scaled and offset by margin
         svg_pts = [
-            (0.53, 1.38),    # top-left tip (sharp arrow point)
-            (19.64, 9.24),   # right tip
-            (12.12, 13.16),  # inner bend (the "shoulder" between right tip and bottom tail)
-            (7.29, 20.73),   # bottom tip (the tail)
+            (0.53, 1.38),
+            (19.64, 9.24),
+            (12.12, 13.16),
+            (7.29, 20.73),
         ]
         body_pts = [
             (int(px * s + margin), int(py * s + margin))
             for (px, py) in svg_pts
         ]
 
-        # White outline that traces the polygon EDGE-BY-EDGE so the inner
-        # concave corner (the "shoulder" between the right tip and the
-        # tail) follows the notch instead of cutting a straight chord.
-        # _inflate_polygon was wrong for concave shapes — it pushes the
-        # concave vertex outward and erases the notch.
         outline_w = max(3, int(s * 2.5))
-        # First a slightly larger filled pink polygon underneath the outline
-        # so anti-aliased edge pixels blend pink->white->transparent rather
-        # than pink->transparent (which leaves a hard edge).
         pygame.draw.lines(surf, (255, 255, 255, 255), True, body_pts, outline_w)
-        # Round the line joins by stamping a white circle at each vertex
         for vx, vy in body_pts:
             pygame.draw.circle(surf, (255, 255, 255, 255), (vx, vy), outline_w // 2)
 
-        # Hot pink fill (#FF1E80 from the SVG)
         fill_color = (255, 30, 128)
         pygame.draw.polygon(surf, fill_color, body_pts)
         pygame.draw.aalines(surf, fill_color, True, body_pts)
@@ -319,7 +264,6 @@ class RubyOverlay:
 
     @staticmethod
     def _inflate_polygon(pts, pad):
-        """Cheap polygon inflate: push each vertex outward from the centroid."""
         if not pts:
             return pts
         cx = sum(p[0] for p in pts) / len(pts)
@@ -349,9 +293,6 @@ class RubyOverlay:
         self.visible = True
 
     def show_loading(self, text: str = "Locating the element..."):
-        """Show a pulsing pink pill near the current cursor position
-        while Ruby is finding the target element. Lets the user know
-        Ruby is working instead of stuck."""
         self.is_loading = True
         self.is_error = False
         self.step_text = text

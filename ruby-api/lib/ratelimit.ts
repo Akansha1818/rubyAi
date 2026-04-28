@@ -1,4 +1,4 @@
-const windowMs = 60_000; // 1 minute
+const windowMs = 60_000;
 const maxRequests = 30;
 
 interface RateLimitEntry {
@@ -8,7 +8,6 @@ interface RateLimitEntry {
 
 const store = new Map<string, RateLimitEntry>();
 
-// Clean up expired entries every 5 minutes
 setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of store) {

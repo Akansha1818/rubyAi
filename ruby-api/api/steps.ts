@@ -63,7 +63,6 @@ Return ONLY valid JSON:
         const steps = parsed.steps || [];
         const targets = parsed.target_elements || [];
 
-        // Validate: reject if steps look like narration
         const validSteps = steps.filter((s: string) =>
           s && !s.toLowerCase().startsWith("the user")
         );
@@ -75,7 +74,7 @@ Return ONLY valid JSON:
           });
         }
       } catch {
-        // Fall through
+
       }
     }
 

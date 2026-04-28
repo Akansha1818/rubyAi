@@ -1,18 +1,11 @@
-"""Agent 3 — Critic: Validates executor results, triggers retries."""
-
 
 class CriticAgent:
-    """Boolean pass/fail validation. No subjective checks."""
 
     def __init__(self, screen_width: int = 1920, screen_height: int = 1080):
         self.screen_w = screen_width
         self.screen_h = screen_height
 
     def validate(self, executor_result: dict) -> dict:
-        """
-        Input:  executor result dict
-        Output: {"pass": bool, "reason": str}
-        """
         if not executor_result.get("success", False):
             return {"pass": False, "reason": "executor reported failure"}
 

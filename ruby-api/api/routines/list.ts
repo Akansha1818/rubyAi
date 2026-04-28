@@ -1,10 +1,4 @@
-/**
- * GET /api/routines/list
- * Headers: Authorization: Bearer <access_token>
- * Returns: { routines: [...] }
- *
- * Protected by requireAuth.
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 

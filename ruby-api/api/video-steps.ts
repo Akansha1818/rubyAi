@@ -11,8 +11,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     segments?: Array<{ start: number; end: number; text: string }>;
   };
 
-  // If the client sent Whisper segment-level timing, inline it so the LLM
-  // can return a timestamp per step for frame extraction.
   const timingHint = segments && segments.length
     ? `\n\nSegment timestamps (seconds): ${segments
         .slice(0, 120)
@@ -89,7 +87,7 @@ Output: {"steps": [], "target_elements": [], "timestamps": [], "target_app": ""}
           };
         }
       } catch {
-        // fall through with empty
+
       }
     }
 

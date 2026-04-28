@@ -1,11 +1,8 @@
-"""Detect the currently active window and application."""
 
 import sys
 import subprocess
 
-
 def get_active_window() -> dict:
-    """Return the active window's app name and title."""
     try:
         if sys.platform == "win32":
             return _get_active_window_windows()
@@ -17,16 +14,13 @@ def get_active_window() -> dict:
         print(f"[app_detector] Error: {e}")
         return {"app_name": "Unknown", "window_title": "Unknown"}
 
-
 def _get_active_window_windows() -> dict:
-    """Windows: use pygetwindow."""
     try:
         import pygetwindow as gw
 
         win = gw.getActiveWindow()
         if win:
             title = win.title or "Unknown"
-            # Extract app name from title (usually "Document - App Name")
             parts = title.rsplit(" - ", 1)
             app_name = parts[-1] if len(parts) > 1 else title
             return {"app_name": app_name, "window_title": title}
@@ -34,9 +28,7 @@ def _get_active_window_windows() -> dict:
         pass
     return {"app_name": "Unknown", "window_title": "Unknown"}
 
-
 def _get_active_window_macos() -> dict:
-    """macOS: use AppleScript."""
     try:
         result = subprocess.run(
             [
@@ -57,10 +49,7 @@ def _get_active_window_macos() -> dict:
         pass
     return {"app_name": "Unknown", "window_title": "Unknown"}
 
-
 def _get_active_window_linux() -> dict:
-    """Linux: try xdotool (X11) then dbus (Wayland)."""
-    # Try X11 first
     try:
         result = subprocess.run(
             ["xdotool", "getactivewindow", "getwindowname"],
@@ -76,7 +65,6 @@ def _get_active_window_linux() -> dict:
     except FileNotFoundError:
         pass
 
-    # Try KDE Wayland
     try:
         result = subprocess.run(
             ["qdbus", "org.kde.KWin", "/KWin", "activeWindow"],
@@ -90,7 +78,6 @@ def _get_active_window_linux() -> dict:
     except FileNotFoundError:
         pass
 
-    # Try GNOME Wayland
     try:
         result = subprocess.run(
             [

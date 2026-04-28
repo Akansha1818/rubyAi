@@ -1,8 +1,3 @@
-"""Browser extension install prompt.
-
-Fires when the user issues a web-context command in a browser without
-the Ruby extension installed. Also exposed as a proactive card in the
-Help tab so users can install it before they hit a blocking command."""
 
 import webbrowser
 
@@ -11,24 +6,19 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
 )
 
-
-# Placeholder URLs — replace with real store listings once published.
 EXTENSION_URLS = {
-    "chrome":  "https://chromewebstore.google.com/",  # TODO: add extension ID
-    "edge":    "https://microsoftedge.microsoft.com/addons/",  # TODO: add extension ID
-    "firefox": "https://addons.mozilla.org/",  # TODO: add extension ID
+    "chrome":  "https://chromewebstore.google.com/",
+    "edge":    "https://microsoftedge.microsoft.com/addons/",
+    "firefox": "https://addons.mozilla.org/",
     "safari":  None,
 }
-
 
 def open_store(browser_kind: str):
     url = EXTENSION_URLS.get(browser_kind)
     if url:
         webbrowser.open(url)
 
-
 class BrowserExtensionDialog(QDialog):
-    """Modal prompt — 'install the extension to use this feature'."""
 
     def __init__(self, parent=None, detected_browser: str | None = None):
         super().__init__(parent)
@@ -57,7 +47,6 @@ class BrowserExtensionDialog(QDialog):
 
         layout.addSpacing(8)
 
-        # Highlight the detected browser's button
         name_to_kind = {
             "Google Chrome": "chrome", "Chromium": "chrome", "Brave": "chrome", "Arc": "chrome",
             "Microsoft Edge": "edge",
@@ -111,6 +100,4 @@ class BrowserExtensionDialog(QDialog):
                 return
         except ImportError:
             pass
-        # Still missing — show a gentle inline nag. For now just reject so
-        # the user can try again.
         self.reject()

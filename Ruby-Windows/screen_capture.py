@@ -1,17 +1,10 @@
-"""Screenshot helper for vision fallback."""
 
 import base64
 import io
 
-
 def grab_screen_b64(max_width: int = 1600) -> str | None:
-    """Capture the full screen as a base64 PNG string.
-
-    Downscales to `max_width` to keep vision API payloads small.
-    Returns None if capture fails.
-    """
     try:
-        from PIL import ImageGrab  # Pillow ships with pygame/mss deps
+        from PIL import ImageGrab
     except ImportError:
         print("[screen] Pillow not available — can't grab screen", flush=True)
         return None

@@ -1,28 +1,16 @@
-"""Routine recorder — observes clicks and converts each into a step.
-
-Usage:
-    rec = RoutineRecorder(get_elements_fn)
-    rec.start(app_name)
-    # ... user clicks around ...
-    steps = rec.stop()
-    memory.save_routine("figma routine", app_name, steps)
-"""
 
 import threading
 import time
 
 from step_watcher import _get_shared_hook
 
-
 class RoutineRecorder:
-    """Listens for left clicks and snapshots the closest UI element each time."""
 
-    MATCH_RADIUS = 60  # pixels — click must be within this of an element center
-    MIN_GAP_SEC = 0.35  # debounce rapid double-clicks
-    MIN_USEFUL_SCAN = 15  # a scan with fewer elements than this is considered broken
+    MATCH_RADIUS = 60
+    MIN_GAP_SEC = 0.35
+    MIN_USEFUL_SCAN = 15
 
     def __init__(self, get_elements_fn):
-        """get_elements_fn() -> list[dict] — re-scan UI elements on demand."""
         self._get_elements = get_elements_fn
         self._steps: list[dict] = []
         self._thread = None
@@ -30,7 +18,7 @@ class RoutineRecorder:
         self._app_name = ""
         self._last_click_time = 0.0
         self._last_seen_click = None
-        self._last_good_scan: list[dict] = []  # fallback when current scan breaks
+        self._last_good_scan: list[dict] = []
         self._lock = threading.Lock()
 
     def start(self, app_name: str):
@@ -72,7 +60,6 @@ class RoutineRecorder:
             time.sleep(0.05)
 
     def _capture(self, click_xy: tuple):
-        """Turn a click into a step by matching it to the nearest UI element."""
         cx, cy = click_xy
         try:
             elements = self._get_elements()
@@ -80,8 +67,6 @@ class RoutineRecorder:
             print(f"[recorder] Element scan failed: {e}", flush=True)
             elements = []
 
-        # If the current scan looks broken (tiny), use the last good one.
-        # Electron apps like Figma often fail UIA walks partway through.
         if len(elements) < self.MIN_USEFUL_SCAN and self._last_good_scan:
             print(f"[recorder] Scan too small ({len(elements)}) — using last good scan "
                   f"({len(self._last_good_scan)} elements)", flush=True)
@@ -100,7 +85,6 @@ class RoutineRecorder:
                 best = e
 
         if best is None:
-            # No elements at all — store raw coords so replay still works
             with self._lock:
                 self._steps.append({
                     "label": f"point ({cx}, {cy})",
@@ -113,8 +97,6 @@ class RoutineRecorder:
 
         dist_px = best_dist ** 0.5
         if dist_px > self.MATCH_RADIUS:
-            # Click landed somewhere we didn't recognize — store coords anyway
-            # so replay at least points roughly there.
             with self._lock:
                 self._steps.append({
                     "label": f"point ({cx}, {cy})",
@@ -127,11 +109,6 @@ class RoutineRecorder:
             return
 
         label = best.get("label", "")
-        # Store the USER'S actual click coordinates, not the matched element's
-        # center. UIA often returns multiple elements with the same label
-        # (ribbon button vs. dropdown menu container) and the centers can be
-        # 100+ px off from where the user actually clicked. The label is for
-        # re-finding the element on replay; the (x,y) is the safety fallback.
         with self._lock:
             self._steps.append({
                 "label": label,

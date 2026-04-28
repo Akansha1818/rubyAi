@@ -1,13 +1,3 @@
-"""Forgot-password screen — two stages in one widget:
-
-  Stage 1: enter email → send recovery code (POST /api/auth/forgot-password).
-  Stage 2: enter 6-digit code + new password → reset + sign in
-           (POST /api/auth/reset-password).
-
-Emits:
-  reset_done(dict) — user dict after a successful reset-and-sign-in
-  back()           — user clicked the back arrow (return to signin form)
-"""
 
 from PySide6.QtCore import Qt, Signal, QThread, QTimer
 from PySide6.QtWidgets import (
@@ -17,7 +7,6 @@ from PySide6.QtWidgets import (
 
 from gui.theme import FONT_SERIF
 from gui.auth.password_input import PasswordInput
-
 
 class _BgWorker(QThread):
     finished = Signal(bool, str)
@@ -34,7 +23,6 @@ class _BgWorker(QThread):
         except Exception as e:
             self.finished.emit(False, str(e))
 
-
 class ForgotPasswordScreen(QWidget):
     reset_done = Signal(dict)
     back = Signal()
@@ -50,7 +38,6 @@ class ForgotPasswordScreen(QWidget):
         outer.setContentsMargins(48, 40, 48, 32)
         outer.setSpacing(0)
 
-        # Back arrow (always visible)
         back_btn = QPushButton("←  Back to sign in")
         back_btn.setStyleSheet(
             "QPushButton { background: transparent; border: none; "
@@ -62,13 +49,10 @@ class ForgotPasswordScreen(QWidget):
         outer.addWidget(back_btn)
         outer.addSpacing(24)
 
-        # Stack: [0] email form, [1] otp + new-password form
         self._stack = QStackedWidget()
         self._stack.addWidget(self._build_stage1())
         self._stack.addWidget(self._build_stage2())
         outer.addWidget(self._stack, 1)
-
-    # ── Stage 1: enter email ────────────────────────────────────
 
     def _build_stage1(self) -> QWidget:
         w = QWidget()
@@ -156,8 +140,6 @@ class ForgotPasswordScreen(QWidget):
         self._err1.setText(msg)
         self._err1.show()
 
-    # ── Stage 2: enter code + new password ───────────────────────
-
     def _build_stage2(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
@@ -182,8 +164,6 @@ class ForgotPasswordScreen(QWidget):
         v.addWidget(self._sent_to_label)
         v.addSpacing(22)
 
-        # 6-digit code box (one QLineEdit, simpler than the six-box variant
-        # for this secondary flow — users paste codes from email here)
         code_lbl = QLabel("Verification code")
         code_lbl.setStyleSheet(
             "color: #1C1A17; font-size: 13px; font-weight: 500; "
@@ -201,7 +181,6 @@ class ForgotPasswordScreen(QWidget):
         v.addWidget(self._code_input)
         v.addSpacing(14)
 
-        # New password with eye toggle
         pw_lbl = QLabel("New password")
         pw_lbl.setStyleSheet(
             "color: #1C1A17; font-size: 13px; font-weight: 500; "
@@ -233,7 +212,6 @@ class ForgotPasswordScreen(QWidget):
         v.addWidget(self._reset_btn)
         v.addSpacing(14)
 
-        # Resend link with cooldown (reuses /forgot-password)
         resend_row = QHBoxLayout()
         resend_row.addStretch(1)
         self._resend_btn = QPushButton("Didn't get it? Resend code")

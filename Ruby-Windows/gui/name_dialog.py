@@ -1,10 +1,3 @@
-"""Name / rename dialog — typed input OR voice dictation.
-
-Reused in three places:
-  1. + Record new routine button (initial empty)
-  2. Rename button on a routine card (prefilled)
-  3. Post-recording "should I rename this?" prompt (prefilled)
-"""
 
 from PySide6.QtCore import Qt, QObject, Signal, QTimer
 from PySide6.QtWidgets import (
@@ -12,12 +5,8 @@ from PySide6.QtWidgets import (
     QPushButton, QWidget,
 )
 
-
 class _DictationBridge(QObject):
-    """Thin QObject so a background-thread voice callback can marshal back
-    onto the Qt main thread via a signal."""
     transcript = Signal(str)
-
 
 class NameDialog(QDialog):
     def __init__(self, parent=None, title="Name this routine", initial: str = ""):
@@ -44,7 +33,6 @@ class NameDialog(QDialog):
         hint.setProperty("role", "muted")
         layout.addWidget(hint)
 
-        # Input row with mic button
         input_row = QHBoxLayout()
         input_row.setSpacing(8)
 
@@ -64,13 +52,11 @@ class NameDialog(QDialog):
 
         layout.addLayout(input_row)
 
-        # Error label (hidden unless we have one)
         self._error = QLabel("")
         self._error.setStyleSheet("color: #DC2626; font-size: 12px;")
         self._error.hide()
         layout.addWidget(self._error)
 
-        # Action row
         layout.addSpacing(8)
         actions = QHBoxLayout()
         actions.addStretch(1)
@@ -84,8 +70,6 @@ class NameDialog(QDialog):
         actions.addWidget(ok_btn)
         layout.addLayout(actions)
 
-    # ── Dictation ─────────────────────────────────────────────────
-
     def _toggle_dictation(self):
         try:
             from voice_input import VoiceInputManager
@@ -97,14 +81,12 @@ class NameDialog(QDialog):
             self._set_dictating(False)
             return
 
-        # Route the next utterance into our signal (thread-safe)
         def _cb(text: str):
             self._bridge.transcript.emit(text)
 
         VoiceInputManager.set_dictation_callback(_cb)
         self._set_dictating(True)
 
-        # Safety — auto-clear after 12s if no utterance arrives
         QTimer.singleShot(12000, self._dictation_timeout)
 
     def _set_dictating(self, on: bool):
@@ -129,13 +111,10 @@ class NameDialog(QDialog):
     def _on_dictation_result(self, text: str):
         self._set_dictating(False)
         if text:
-            # Strip trailing punctuation and common filler words Whisper adds
             cleaned = text.strip().rstrip(".,!?")
             self._input.setText(cleaned)
             self._input.setFocus()
             self._input.selectAll()
-
-    # ── Validation & accept ───────────────────────────────────────
 
     def _accept(self):
         name = self._input.text().strip()
@@ -153,7 +132,6 @@ class NameDialog(QDialog):
         self._error.show()
 
     def closeEvent(self, ev):
-        # Make sure we don't leave the voice dictation callback dangling
         try:
             from voice_input import VoiceInputManager
             VoiceInputManager.clear_dictation_callback()

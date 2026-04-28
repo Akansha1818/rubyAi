@@ -1,18 +1,4 @@
-/**
- * POST /api/auth/forgot-password
- * Body: { email }
- * Returns: { ok: true } | { error, reason, provider? }
- *
- * Probes the user's identity list BEFORE asking Supabase to send the
- * reset email, because resetPasswordForEmail silently no-ops for
- * OAuth-only accounts (nothing to reset, no email ever leaves Supabase).
- * That produces the "I clicked send but got no email" bug.
- *
- * Behavior:
- *   - Email has password identity (or both)           → send reset email, 200 ok
- *   - Email has ONLY OAuth (google/apple) identity    → 400 with `reason: "oauth_only"`
- *   - Email doesn't exist                             → 200 ok (anti-enumeration)
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 
@@ -46,8 +32,6 @@ export default async function handler(req: Request, res: Response) {
   try {
     const user = await lookupUserByEmail(email);
 
-    // OAuth-only account: tell the user to sign in with the provider instead
-    // of silently doing nothing.
     if (user && !hasPasswordIdentity(user)) {
       const provider = oauthProvider(user);
       if (provider) {
@@ -60,8 +44,6 @@ export default async function handler(req: Request, res: Response) {
       }
     }
 
-    // If the user doesn't exist, we still return 200 (anti-enumeration).
-    // Only when a resettable user exists do we actually ask Supabase to send.
     if (user && hasPasswordIdentity(user)) {
       const { error } = await supabaseAdmin.auth.resetPasswordForEmail(email);
       if (error) {

@@ -1,4 +1,3 @@
-// Ruby Browser Extension — Popup UI
 
 const dot = document.getElementById("dot");
 const statusLabel = document.getElementById("statusLabel");
@@ -77,7 +76,6 @@ scanBtn.addEventListener("click", async () => {
 
 refreshBtn.addEventListener("click", refreshStatus);
 
-// Refresh on popup open + every 2s while it's open
 refreshStatus();
 const tick = setInterval(refreshStatus, 2000);
 window.addEventListener("beforeunload", () => clearInterval(tick));

@@ -1,15 +1,10 @@
-"""Password field with a show/hide eye toggle on the right edge."""
 
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import QLineEdit, QPushButton
 
 from gui.assets import get_eye_icon
 
-
 class PasswordInput(QLineEdit):
-    """QLineEdit subclass with a built-in eye-toggle button overlayed on
-    the right edge. Click flips echoMode between Password and Normal and
-    swaps the icon between eye-open and eye-off."""
 
     def __init__(self, placeholder: str = "Password", parent=None):
         super().__init__(parent)
@@ -30,7 +25,6 @@ class PasswordInput(QLineEdit):
         )
         self._toggle.clicked.connect(self._flip)
 
-        # Reserve space on the right so text doesn't slide under the button
         self.setTextMargins(0, 0, 32, 0)
 
     def _flip(self):
@@ -43,7 +37,6 @@ class PasswordInput(QLineEdit):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Position the toggle inside the right edge, vertically centered
         btn_size = 28
         x = self.width() - btn_size - 6
         y = (self.height() - btn_size) // 2

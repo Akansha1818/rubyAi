@@ -1,18 +1,4 @@
-/**
- * POST /api/auth/reset-password
- * Body: { email, token, new_password }
- *
- * Server-side flow:
- *   1. Create a short-lived anon client JUST to call verifyOtp(type: "recovery").
- *      verifyOtp needs an anon-key client — the service-role admin client
- *      returns a verified user but no session because service-role bypasses
- *      normal auth flows (root cause of the earlier "Auth session missing").
- *   2. Use supabaseAdmin.auth.admin.updateUserById() to set the new password.
- *      Because we just verified the recovery OTP we know the caller owns
- *      the email — no further session required.
- *   3. Sign the user in cleanly with signInWithPassword to get a fresh
- *      session scoped to the NEW password, and return those tokens.
- */
+
 import type { Request, Response } from "express";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "../../lib/supabase";
@@ -37,7 +23,7 @@ export default async function handler(req: Request, res: Response) {
   }
 
   try {
-    // Step 1: verify the recovery OTP using an ANON client (not admin).
+
     const anonClient = createClient(url, anon, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
@@ -52,7 +38,6 @@ export default async function handler(req: Request, res: Response) {
       });
     }
 
-    // Step 2: admin-set the new password by user id.
     const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(
       verifyData.user.id,
       { password: new_password },
@@ -61,14 +46,12 @@ export default async function handler(req: Request, res: Response) {
       return res.status(400).json({ error: updateErr.message || "Could not update password" });
     }
 
-    // Step 3: sign the user in with the new password so we return a real session.
     const { data: signinData, error: signinErr } = await supabaseAdmin.auth.signInWithPassword({
       email,
       password: new_password,
     });
     if (signinErr || !signinData.session) {
-      // Password did update, but auto-signin failed — tell the client to
-      // sign in manually rather than returning a bogus session.
+
       return res.json({
         access_token: "",
         refresh_token: "",

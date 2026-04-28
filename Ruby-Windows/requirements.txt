@@ -1,22 +1,11 @@
-# Audio I/O — mic capture + lightweight VAD
 sounddevice==0.4.6
 webrtcvad==2.0.10
-
-# TTS
 edge-tts==6.1.9
-
-# Image/screen capture (used by vision fallback + video frame extraction)
 mss==9.0.1
 Pillow==10.2.0
-
-# Windows-only helpers (safe to leave on Mac — sys.platform-gated in code)
 pygetwindow==0.0.9
 pystray==0.19.5
-
-# Shared
 numpy==1.26.3
 requests==2.31.0
-
-# Video tutorial learning (yt-dlp + bundled ffmpeg binary)
 yt-dlp>=2024.1.0
 imageio-ffmpeg>=0.5.0

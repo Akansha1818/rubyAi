@@ -2,24 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { validateRequest } from "../lib/validate";
 import { groq } from "../lib/groq";
 
-/**
- * POST /api/target-aliases
- *
- * Given a short target label (e.g. "Table") and an app name (e.g. "Word"),
- * return 3–6 common UI label variants that might appear in that app's
- * accessibility tree. Lets the desktop client expand a single target into
- * multiple candidate exact matches before falling through to fuzzy scoring
- * or vision.
- *
- * Request body:
- *   { target: "Table", app_name: "Word" }
- *
- * Response:
- *   { aliases: ["Table", "Tables", "Insert Table", "Table Split Button", "Add Table"] }
- *
- * Kept cheap (llama-3.1-8b-instant, ~150-250ms). Desktop client caches the
- * result per (app_name, target) so repeat calls are free.
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["target", "app_name"])) return;
 
@@ -71,11 +53,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .slice(0, 6);
       }
     } catch {
-      // If JSON parse fails, return empty — client falls back to its
-      // static alias table / generic rules.
+
     }
 
-    // Always include the raw target
     if (!aliases.some((a) => a.toLowerCase() === t.toLowerCase())) {
       aliases.unshift(t);
     }
@@ -84,8 +64,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Unknown error";
     console.error("target-aliases error:", msg);
-    // Graceful degradation — never 5xx. Empty array means client uses
-    // its built-in fallbacks.
+
     return res.status(200).json({ aliases: [t], error: msg.slice(0, 120) });
   }
 }

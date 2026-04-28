@@ -1,8 +1,3 @@
-"""User-facing limitations shown in the GUI Help tab.
-
-Edit this file to update what the Limitations card displays.
-It is NOT surfaced anywhere else — no README, no docs site.
-"""
 
 LIMITATIONS: dict[str, list[str]] = {
     "Voice input": [

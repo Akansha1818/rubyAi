@@ -1,16 +1,3 @@
-"""Learn routines from tutorial videos (YouTube or local files).
-
-Flow (vision-augmented):
-  1. Resolve source — clipboard URL or local path
-  2. Download VIDEO (not just audio) if URL, else use local file directly
-  3. Transcribe with Whisper (shared model) — capture segment-level timestamps
-  4. Send transcript + segments to /api/video-steps for LLM step extraction
-     → returns steps[], target_elements[], timestamps[]
-  5. For each step with a timestamp, extract ONE frame via ffmpeg and call
-     /api/vision-step to refine the target element from the screenshot
-  6. Save as a routine in memory — steps store the vision-refined labels
-     (unmatched=True so replay re-resolves via find_element_by_name)
-"""
 
 import base64
 import os
@@ -20,11 +7,7 @@ import tempfile
 import threading
 import ctypes
 
-
 def _resolve_ffmpeg_path() -> str | None:
-    """Find the ffmpeg binary. Tries imageio-ffmpeg's bundled wheel first
-    (production-friendly — ships with the app via pip), then falls back to
-    a system ffmpeg on PATH (dev convenience). Returns None if nothing works."""
     try:
         import imageio_ffmpeg
         path = imageio_ffmpeg.get_ffmpeg_exe()
@@ -33,7 +16,6 @@ def _resolve_ffmpeg_path() -> str | None:
     except Exception:
         pass
 
-    # Fall back: ffmpeg on PATH
     try:
         result = subprocess.run(
             ["ffmpeg", "-version"],
@@ -49,13 +31,7 @@ def _resolve_ffmpeg_path() -> str | None:
 
     return None
 
-
 def _get_clipboard_text() -> str:
-    """Read UTF-16 text from the Windows clipboard.
-
-    Retries OpenClipboard a few times — another process can briefly hold a
-    lock (e.g., browser, password manager). Never hangs forever.
-    """
     try:
         import time as _t
         user32 = ctypes.windll.user32
@@ -76,7 +52,7 @@ def _get_clipboard_text() -> str:
 
         CF_UNICODETEXT = 13
         opened = 0
-        for _ in range(10):  # retry for up to ~500ms
+        for _ in range(10):
             if user32.OpenClipboard(None):
                 opened = 1
                 break
@@ -107,11 +83,6 @@ def _get_clipboard_text() -> str:
         print(f"[learner] clipboard read failed: {e}", flush=True)
         return ""
 
-
-# App detection keywords for video transcript scanning. Each entry:
-# (canonical_app_name, keyword_regex). The canonical app_name is what
-# we store on the routine — it should match what `detect_app()` returns
-# for that app when it's foregrounded.
 _APP_KEYWORDS = [
     ("Figma", r"\bfigma\b"),
     ("Photoshop", r"\b(photoshop|adobe\s+photoshop)\b"),
@@ -141,15 +112,7 @@ _APP_KEYWORDS = [
     ("Firefox", r"\bfirefox\b"),
 ]
 
-
 def _detect_app_from_transcript(transcript: str) -> str:
-    """Scan a tutorial transcript for app mentions. Returns the most-mentioned
-    known app, or empty string if nothing crosses the threshold.
-
-    Uses case-insensitive regex so "Figma", "figma", and "FIGMA" all count.
-    Requires at least 3 mentions to reduce false positives (a narrator who
-    says 'word' once while teaching Figma shouldn't derail).
-    """
     if not transcript or len(transcript) < 50:
         return ""
     import re as _re
@@ -160,56 +123,40 @@ def _detect_app_from_transcript(transcript: str) -> str:
             n = len(_re.findall(pattern, text, flags=_re.IGNORECASE))
         except _re.error:
             continue
-        if n >= 3:  # minimum mention threshold
+        if n >= 3:
             counts[app] = n
     if not counts:
         return ""
-    # Winner = highest mention count
     winner = max(counts.items(), key=lambda kv: kv[1])
     print(f"[learner] keyword scan: {dict(counts)} -> '{winner[0]}'", flush=True)
     return winner[0]
 
-
 def _looks_like_url(s: str) -> bool:
-    """Strict URL detection — must be a single-line clean URL, not a blob of
-    text that happens to contain 'http' somewhere. Protects against multi-line
-    clipboard content like terminal output, error messages, or code snippets."""
     if not s:
         return False
     s = s.strip()
-    # Reject multi-line content outright
     if "\n" in s or "\r" in s:
         return False
-    # Reject obviously too long for a URL (real URLs rarely exceed 500 chars)
     if len(s) > 500:
         return False
-    # Reject if it contains whitespace in the middle (URLs don't have spaces)
     if any(c in s for c in (" ", "\t")):
         return False
     sl = s.lower()
-    # Must start with a valid scheme
     if not (sl.startswith("http://") or sl.startswith("https://")):
         return False
     return True
-
 
 def _looks_like_local_file(s: str) -> bool:
     s = (s or "").strip()
     return bool(s) and os.path.exists(s) and os.path.isfile(s)
 
-
 class VideoLearner:
-    """Orchestrates: clipboard/URL → audio → transcript → steps → routine."""
 
     def __init__(self, voice_input, voice_output, backend, memory, save_callback=None):
-        self.voice_input = voice_input  # for transcribe_file
-        self.voice_output = voice_output  # for speak
+        self.voice_input = voice_input
+        self.voice_output = voice_output
         self.backend = backend
         self.memory = memory
-        # Optional injection: if provided, called instead of memory.save_routine
-        # so app.py can route through duplicate-detection logic.
-        # Signature: save_callback(name: str, app_name: str, steps: list) -> bool
-        # Returns True if saved, False if deferred (waiting on user to resolve conflict).
         self.save_callback = save_callback
         self.cancelled = False
         self._tmpdir: str | None = None
@@ -221,7 +168,6 @@ class VideoLearner:
         self.cancelled = False
 
     def _say(self, text: str):
-        """Fire-and-forget speak (non-blocking)."""
         try:
             self.voice_output.speak(text)
         except Exception:
@@ -234,16 +180,10 @@ class VideoLearner:
             pass
 
     def learn_from_source(self, routine_name: str, app_name: str, source_hint: str = ""):
-        """Main entry point. Runs in a background thread.
-
-        source_hint: optional — if empty, clipboard is read. If it's a URL or
-        local file path, that's used directly.
-        """
         print("[learner] >>> learn_from_source ENTERED", flush=True)
         self.reset()
         routine_name = (routine_name or "").strip() or f"{app_name} tutorial"
 
-        # ── Step 1: Resolve source ────────────────────────────────────
         print("[learner] step 1: resolving source...", flush=True)
         source = source_hint.strip()
         if not source or (not _looks_like_url(source) and not _looks_like_local_file(source)):
@@ -267,7 +207,6 @@ class VideoLearner:
         print(f"[learner] Source: {source}", flush=True)
         print(f"[learner] Saving as: '{routine_name}' for app '{app_name}'", flush=True)
 
-        # ── Step 2: Get media file (video preferred, audio fallback) ───
         media_path: str | None = None
         self._tmpdir = tempfile.mkdtemp(prefix="ruby_video_")
         try:
@@ -277,14 +216,13 @@ class VideoLearner:
                 media_path = self._download_video(source)
                 print(f"[learner] step 2: download returned: {media_path}", flush=True)
                 if not media_path:
-                    return  # _download_video already spoke the error
+                    return
             else:
-                media_path = source  # local file — ffmpeg + Whisper both handle mp4
+                media_path = source
 
             if self.cancelled:
                 return
 
-            # ── Step 3: Transcribe WITH segment timestamps ─────────────
             print("[learner] step 3: starting Whisper transcribe (this takes 60-180s)...", flush=True)
             self._say("Listening to the tutorial.")
             print(f"[learner] Transcribing {media_path}...", flush=True)
@@ -302,17 +240,69 @@ class VideoLearner:
 
             print(f"[learner] Transcript ({len(transcript)} chars, {len(segments)} segments)", flush=True)
 
-            # ── Step 3.5: Local keyword scan for app detection ─────────
-            # Whisper transcript says the tutorial target app hundreds of
-            # times ("open Figma... click the File menu... in Figma you can...").
-            # Scan before the backend call so if user paused in Word while
-            # pasting a Figma tutorial link, we don't save it as a Word routine.
-            keyword_app = _detect_app_from_transcript(transcript)
-            if keyword_app and keyword_app.lower() != app_name.lower():
-                print(f"[learner] target app: '{app_name}' -> '{keyword_app}' (keyword scan)", flush=True)
-                app_name = keyword_app
+            try:
+                content = self.backend.classify_tutorial_content(transcript)
+            except Exception as e:
+                print(f"[learner] content classifier errored ({e}), proceeding anyway", flush=True)
+                content = {"kind": "tutorial", "confidence": 0.0, "reason": ""}
 
-            # ── Step 4: Extract steps via backend ──────────────────────
+            kind = (content or {}).get("kind", "tutorial")
+            content_app = ((content or {}).get("detected_app") or "").strip()
+            content_conf = float((content or {}).get("confidence", 0.0) or 0.0)
+            content_reason = (content or {}).get("reason", "")
+            print(
+                f"[learner] content check: kind={kind} app='{content_app}' "
+                f"conf={content_conf:.2f} reason='{content_reason}'",
+                flush=True,
+            )
+            if self.cancelled:
+                return
+            if kind != "tutorial" and content_conf >= 0.75:
+                friendly = {
+                    "music": "That looks like a music video, not a tutorial. I can only learn from software tutorials.",
+                    "vlog": "That looks like a vlog, not a software tutorial.",
+                    "podcast": "That looks like a podcast, not a software tutorial. I need someone walking through UI steps.",
+                    "movie": "That looks like a movie or film clip, not a software tutorial.",
+                    "news": "That looks like a news broadcast, not a software tutorial.",
+                    "gameplay": "That looks like gameplay footage, not a software tutorial.",
+                    "reaction": "That looks like a reaction video, not a software tutorial.",
+                    "interview": "That looks like an interview, not a software tutorial.",
+                    "other": "I couldn't find any software tutorial content in that video.",
+                }.get(kind, "I couldn't find any software tutorial content in that video.")
+                self._say_and_wait(
+                    friendly + " Try a video where someone walks through clicking UI elements."
+                )
+                return
+
+            if kind != "tutorial":
+                self._say(
+                    f"This doesn't obviously look like a tutorial ({kind}), "
+                    "but I'll try to extract steps anyway. Say stop if "
+                    "the routine ends up wrong."
+                )
+
+            keyword_app = _detect_app_from_transcript(transcript)
+            best_app_guess = content_app or keyword_app or ""
+            if best_app_guess and best_app_guess.lower() != app_name.lower():
+                print(
+                    f"[learner] target app: '{app_name}' -> '{best_app_guess}' "
+                    f"(source: {'llm' if content_app else 'keyword scan'})",
+                    flush=True,
+                )
+
+                orig_app_lc = app_name.lower()
+                in_browser = orig_app_lc in (
+                    "brave", "chrome", "firefox", "edge", "safari", "opera",
+                    "browser", "google docs",
+                )
+                if not in_browser:
+                    self._say(
+                        f"Heads up — you were in {app_name}, but this "
+                        f"tutorial is about {best_app_guess}. I'll save "
+                        f"it as a {best_app_guess} routine."
+                    )
+                app_name = best_app_guess
+
             self._say("Extracting the steps.")
             result = self.backend.get_video_steps(transcript, app_name, segments=segments)
 
@@ -327,9 +317,6 @@ class VideoLearner:
             targets = result.get("target_elements", []) or []
             timestamps = result.get("timestamps", []) or []
 
-            # The LLM tells us which app the tutorial is actually about.
-            # The user-supplied app_name is just where the URL was copied
-            # from (usually a browser). Override with the detected app.
             detected_app = (result.get("target_app") or "").strip()
             if detected_app and detected_app.lower() not in (
                 "brave", "chrome", "firefox", "edge", "browser", "safari", "opera", "unknown", ""
@@ -338,17 +325,14 @@ class VideoLearner:
                     print(f"[learner] target app: '{app_name}' -> '{detected_app}' (from transcript)", flush=True)
                 app_name = detected_app
             elif detected_app and detected_app.lower() == app_name.lower():
-                pass  # already correct
+                pass
             else:
-                # LLM couldn't tell, OR returned a browser. Keep what we had,
-                # but warn so the user knows replay might land in the wrong app.
                 if app_name.lower() in ("brave", "chrome", "firefox", "edge", "browser"):
                     print(f"[learner] WARNING: target app is a browser ('{app_name}') and LLM didn't detect a better one. Replay may misfire.", flush=True)
 
             n = min(len(steps), len(targets))
             steps = steps[:n]
             targets = targets[:n]
-            # Pad timestamps to match length (missing ones become -1)
             timestamps = [
                 float(timestamps[i]) if i < len(timestamps) and timestamps[i] is not None else -1
                 for i in range(n)
@@ -360,12 +344,6 @@ class VideoLearner:
                 )
                 return
 
-            # ── Step 5: Vision refinement at each timestamp ─────────────
-            # CONSERVATIVE policy: only override the transcript-extracted
-            # label if vision is HIGH confidence AND the new label is
-            # semantically related to the old one. The transcript-derived
-            # label is usually correct; vision is here to fix obvious typos
-            # and translations, not to second-guess the LLM.
             refined_targets = list(targets)
             if self._has_ffmpeg() and media_path.lower().endswith((".mp4", ".mkv", ".webm", ".mov", ".avi")):
                 self._say("Looking at the screen for each step.")
@@ -390,28 +368,21 @@ class VideoLearner:
                     vconf = float((vr or {}).get("confidence", 0.0) or 0.0)
                     old = refined_targets[i]
 
-                    # Reject empty results
                     if not vlabel:
                         print(f"[learner] step {i+1}: vision returned empty, keeping '{old}'", flush=True)
                         continue
 
-                    # Reject non-ASCII (localized labels won't match English UI)
                     if not vlabel.isascii():
                         print(f"[learner] step {i+1}: vision returned non-ASCII '{vlabel}', keeping '{old}'", flush=True)
                         continue
 
-                    # Require high confidence for any override
                     if vconf < 0.7:
                         print(f"[learner] step {i+1}: vision conf too low ({vconf:.2f}), keeping '{old}'", flush=True)
                         continue
 
-                    # If labels are similar (case-insensitive substring either way),
-                    # prefer the vision label — it's likely a more accurate variant
-                    # ("File" -> "File menu", "Lang" -> "Language").
                     old_l = old.lower().strip()
                     new_l = vlabel.lower().strip()
                     if old_l == new_l:
-                        # Identical — no change to log
                         continue
                     similar = (
                         old_l in new_l
@@ -419,9 +390,6 @@ class VideoLearner:
                         or self._token_overlap(old_l, new_l) >= 0.5
                     )
                     if not similar:
-                        # Vision wants to replace with something completely
-                        # different (e.g. transcript said "Options" but vision
-                        # said "File"). Distrust — keep the transcript label.
                         print(f"[learner] step {i+1}: vision contradicts transcript ('{old}' vs '{vlabel}'), keeping transcript", flush=True)
                         continue
 
@@ -431,11 +399,6 @@ class VideoLearner:
                 if not self._has_ffmpeg():
                     print("[learner] ffmpeg not found — skipping vision refinement", flush=True)
 
-            # ── Step 6: Save as routine ────────────────────────────────
-            # source="video" tag tells the executor to use STRICT element
-            # matching at replay time. Video narrators say specific words
-            # ("File", "Options", "Language") and we should not fuzzy-match
-            # those to wrapper-prefixed labels like "More Options".
             routine_steps = [
                 {
                     "label": refined_targets[i],
@@ -450,8 +413,6 @@ class VideoLearner:
                 for i in range(n)
             ]
 
-            # Conflict-check route: if save_callback is provided, it handles
-            # the duplicate prompt. Otherwise fall back to direct save.
             saved_now = True
             if self.save_callback:
                 try:
@@ -464,16 +425,11 @@ class VideoLearner:
                 self.memory.save_routine(routine_name, app_name, routine_steps)
 
             if saved_now:
-                # Refresh the GUI routine grid immediately
                 try:
                     from gui.signals import get_bus
                     get_bus().routines_changed.emit()
                 except Exception:
                     pass
-                # Voice-first rename prompt — same flow as live recordings.
-                # app.py's on_command sees `pending_rename_routine` and the
-                # next "keep"/"rename" utterance decides. The GUI also shows
-                # the NameDialog when rename is chosen.
                 try:
                     import sys as _sys
                     main_mod = _sys.modules.get("__main__")
@@ -487,7 +443,6 @@ class VideoLearner:
                 )
                 print(f"[learner] Done. Routine '{routine_name}' saved with {n} steps — awaiting rename decision.", flush=True)
             else:
-                # Conflict — the callback already spoke the prompt and stored pending state
                 print(f"[learner] Routine '{routine_name}' deferred — waiting on user conflict resolution", flush=True)
 
         finally:
@@ -495,13 +450,6 @@ class VideoLearner:
 
     @staticmethod
     def _find_cookies_file() -> str | None:
-        """Look for a user-exported cookies.txt file in known locations.
-
-        Priority:
-          1. %APPDATA%\\Ruby\\cookies.txt  (user installs it once)
-          2. %USERPROFILE%\\.ruby\\cookies.txt
-          3. Ruby-Windows\\cookies.txt     (dev convenience)
-        """
         candidates = []
         appdata = os.environ.get("APPDATA")
         if appdata:
@@ -517,8 +465,6 @@ class VideoLearner:
         return None
 
     def _download_video(self, url: str) -> str | None:
-        """yt-dlp: download a single combined mp4 (video + audio) under 720p to
-        keep bandwidth/disk usage reasonable. Returns path or None."""
         try:
             import yt_dlp
         except ImportError:
@@ -535,7 +481,6 @@ class VideoLearner:
             "no_warnings": True,
             "noprogress": True,
             "merge_output_format": "mp4",
-            # Pretend to be a real browser so YouTube doesn't insta-block
             "user_agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -545,18 +490,10 @@ class VideoLearner:
             "retries": 2,
         }
 
-        # Point yt-dlp at our bundled ffmpeg so it doesn't need one on PATH
         ffmpeg_exe = self._ffmpeg_exe()
         if ffmpeg_exe and ffmpeg_exe != "ffmpeg":
             base_opts["ffmpeg_location"] = os.path.dirname(ffmpeg_exe)
 
-        # Priority order for cookie sources:
-        # 1. cookies.txt file in %APPDATA%\Ruby\cookies.txt — most reliable,
-        #    works across Chrome updates and while browser is running. User
-        #    exports once using "Get cookies.txt LOCALLY" browser extension.
-        # 2. Live browser extraction (brave/chrome/edge/firefox) — only works
-        #    when browser is CLOSED and not using App-Bound Encryption.
-        # 3. No cookies — works for unrestricted public videos.
         cookie_attempts: list[tuple[str, dict]] = []
 
         cookies_txt = self._find_cookies_file()
@@ -574,7 +511,7 @@ class VideoLearner:
         last_error = None
         import sys, io
         real_stderr = sys.stderr
-        found_path = None  # use a variable so we can return AFTER restoring stderr
+        found_path = None
         ffmpeg_missing = False
 
         for label, extra in cookie_attempts:
@@ -582,8 +519,6 @@ class VideoLearner:
                 break
             ydl_opts = {**base_opts, **extra}
 
-            # Silence yt-dlp's stderr spam for just this attempt, but keep the
-            # StringIO so we can inspect it if things go sideways.
             captured = io.StringIO()
             sys.stderr = captured
             try:
@@ -591,7 +526,6 @@ class VideoLearner:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     info = ydl.extract_info(url, download=True)
                 filename = ydl.prepare_filename(info)
-                # yt-dlp may rename after post-processing — try many extensions
                 base, _ = os.path.splitext(filename)
                 for ext in (".mp4", ".mkv", ".webm", ".m4a", ".mp3", ".mov", ".avi", ".flv", ".ogg", ".wav"):
                     candidate = base + ext
@@ -601,14 +535,10 @@ class VideoLearner:
                 if not found_path and os.path.exists(filename):
                     found_path = filename
                 if not found_path and self._tmpdir:
-                    # Grab the LARGEST file in the tmp dir — that's almost
-                    # certainly the downloaded video (not a sidecar .info.json
-                    # or .part fragment)
                     candidates = []
                     for name in os.listdir(self._tmpdir):
                         full = os.path.join(self._tmpdir, name)
                         if os.path.isfile(full):
-                            # Skip obviously-partial / metadata files
                             lower = name.lower()
                             if any(lower.endswith(s) for s in (".part", ".ytdl", ".info.json", ".description", ".json")):
                                 continue
@@ -618,45 +548,36 @@ class VideoLearner:
                                 size = 0
                             candidates.append((size, full))
                     if candidates:
-                        candidates.sort(reverse=True)  # largest first
+                        candidates.sort(reverse=True)
                         biggest = candidates[0]
-                        if biggest[0] > 1024:  # at least 1KB — skip empty files
+                        if biggest[0] > 1024:
                             found_path = biggest[1]
                 if found_path:
                     sys.stderr = real_stderr
                     print(f"[learner] yt-dlp success via {label}", flush=True)
                     return found_path
-                # Ran without exception but no file found — dump the captured
-                # stderr so we can see what yt-dlp was complaining about.
                 captured_text = captured.getvalue().strip()
                 last_error = f"downloaded but file not found. stderr: {captured_text[:400]}"
                 print(f"[learner] {label} no-file, stderr: {captured_text[:240]}", flush=True)
             except Exception as e:
                 last_error = str(e)
                 msg = last_error.lower()
-                # Order matters: cookies-from-browser failures include "not found"
-                # so check them FIRST before the generic "not found" branch.
                 if "cookiesfrombrowser" in msg or "could not copy" in msg or "decrypt" in msg or "dpapi" in msg:
                     print(f"[learner] {label} cookie access blocked (browser open or encrypted), trying next", flush=True)
                 elif "could not find firefox cookies" in msg or "profile not found" in msg:
                     print(f"[learner] {label} cookies unavailable, trying next", flush=True)
                 elif "sign in" in msg or "confirm you" in msg or "captcha" in msg or "not a bot" in msg:
                     print(f"[learner] {label} hit bot-block, trying next cookie source", flush=True)
-                # ONLY treat as "ffmpeg missing" if the error actually says so —
-                # NOT just any mention of ffmpeg (post-processors leak the word).
                 elif ("ffmpeg is not installed" in msg
                       or "ffmpeg not found" in msg
                       or "unable to find ffmpeg" in msg
                       or "you have requested merging" in msg and "ffmpeg" in msg):
-                    # Double-check: re-resolve ffmpeg. If it's actually there,
-                    # this was a PATH/arg issue, not a missing binary.
                     if self._ffmpeg_exe():
                         print(f"[learner] {label} ffmpeg-related error but binary exists, treating as transient: {last_error[:160]}", flush=True)
                     else:
                         ffmpeg_missing = True
                         break
                 else:
-                    # Log the full error first-time so we can diagnose further
                     print(f"[learner] {label} failed: {last_error[:240]}", flush=True)
             finally:
                 sys.stderr = real_stderr
@@ -669,7 +590,6 @@ class VideoLearner:
             )
             return None
 
-        # All attempts exhausted
         print(f"[learner] yt-dlp ALL attempts failed. Last error: {last_error}", flush=True)
         if last_error and ("sign in" in last_error.lower() or "bot" in last_error.lower() or "confirm" in last_error.lower()):
             self._say_and_wait(
@@ -688,10 +608,8 @@ class VideoLearner:
             )
         return None
 
-    # ── Frame extraction + narration helpers ──────────────────────────
-
     _FFMPEG_CHECKED: bool = False
-    _FFMPEG_PATH: str | None = None  # cached resolved path (or None)
+    _FFMPEG_PATH: str | None = None
 
     @classmethod
     def _ffmpeg_exe(cls) -> str | None:
@@ -708,8 +626,6 @@ class VideoLearner:
         return self._ffmpeg_exe() is not None
 
     def _extract_frame_b64(self, video_path: str, timestamp_sec: float, max_width: int = 1280) -> str | None:
-        """Use ffmpeg to pull a single frame at the given timestamp,
-        downscale to max_width, and return as base64 PNG."""
         if not self._tmpdir:
             return None
         ffmpeg = self._ffmpeg_exe()
@@ -740,7 +656,6 @@ class VideoLearner:
 
     @staticmethod
     def _token_overlap(a: str, b: str) -> float:
-        """Jaccard overlap on word tokens. Returns 0..1."""
         ta = set(re.findall(r"[a-z0-9]+", a.lower()))
         tb = set(re.findall(r"[a-z0-9]+", b.lower()))
         if not ta or not tb:
@@ -751,7 +666,6 @@ class VideoLearner:
 
     @staticmethod
     def _narration_around(segments: list, timestamp_sec: float, window: float = 4.0) -> str:
-        """Collect the narration within +/- window seconds of the given time."""
         if not segments:
             return ""
         lo = timestamp_sec - window
@@ -762,7 +676,6 @@ class VideoLearner:
                 s, e, t = float(seg.get("start", 0)), float(seg.get("end", 0)), seg.get("text", "")
             except Exception:
                 continue
-            # Include segments that overlap the window at all
             if e >= lo and s <= hi:
                 hits.append(t)
         return " ".join(h.strip() for h in hits).strip()

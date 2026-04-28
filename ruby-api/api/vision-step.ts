@@ -2,31 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { validateRequest } from "../lib/validate";
 import { groq } from "../lib/groq";
 
-/**
- * POST /api/vision-step
- *
- * Given ONE frame from a tutorial video plus the surrounding narration,
- * return the UI element the narrator is interacting with at that moment.
- *
- * Pluggable backend via VISION_PROVIDER env var:
- *   - "gemini" = Google Gemini 2.0 Flash (free tier, recommended)
- *   - "groq"   = Groq llama-4-scout (free, lower accuracy)
- *   - "none"   = disabled, return empty (caller falls back to transcript-only)
- *
- * Request body:
- *   {
- *     frame_base64: string,       // PNG/JPG screenshot of one video frame, base64-encoded
- *     narration_context: string,  // ~5s of transcript around this moment
- *     app_name: string,           // e.g. "Figma" — helps disambiguate
- *   }
- *
- * Response:
- *   { target_element: string, confidence: number }
- *
- * The target_element is a short UI label (1-3 words) matching what Ruby's
- * find_element_by_name() will look up in the live UI at replay time.
- * Confidence is 0.0-1.0 — callers can drop low-confidence results.
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["frame_base64", "narration_context", "app_name"])) return;
 
@@ -44,13 +19,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   try {
     if (provider === "gemini") {
-      // Retry transient Gemini errors (503 high demand, 429 rate limit, network blips)
-      // with exponential backoff. If still failing, fall back to Groq vision.
+
       try {
         const result = await callWithRetry(
           () => callGemini(frame_base64, narration_context, app_name),
-          /*attempts*/ 3,
-          /*baseDelayMs*/ 700,
+           3,
+           700,
         );
         return res.status(200).json(result);
       } catch (geminiErr: unknown) {
@@ -82,14 +56,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("vision-step error:", message);
-    // Graceful degradation: empty target means caller falls back to transcript-only
+
     return res.status(200).json({ target_element: "", confidence: 0, error: message });
   }
 }
-
-// ─────────────────────────────────────────────────────────────────────
-// Retry helper — exponential backoff for transient errors only
-// ─────────────────────────────────────────────────────────────────────
 
 async function callWithRetry<T>(
   fn: () => Promise<T>,
@@ -103,23 +73,19 @@ async function callWithRetry<T>(
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
-      // Only retry transient errors — 503/429/network. Don't retry 4xx auth/quota.
+
       const isTransient =
         /\b503\b|\b429\b|UNAVAILABLE|high demand|temporarily|timeout|ECONNRESET|fetch failed/i.test(msg);
       if (!isTransient || i === attempts - 1) {
         throw err;
       }
-      const delay = baseDelayMs * Math.pow(2, i); // 700ms, 1400ms, 2800ms...
+      const delay = baseDelayMs * Math.pow(2, i);
       console.warn(`vision-step: retry ${i + 1}/${attempts - 1} in ${delay}ms (${msg.slice(0, 120)})`);
       await new Promise((r) => setTimeout(r, delay));
     }
   }
   throw lastErr;
 }
-
-// ─────────────────────────────────────────────────────────────────────
-// Provider: Google Gemini 2.0 Flash (free tier)
-// ─────────────────────────────────────────────────────────────────────
 
 async function callGemini(
   frame_base64: string,
@@ -152,8 +118,7 @@ async function callGemini(
       temperature: 0.1,
       maxOutputTokens: 512,
       responseMimeType: "application/json",
-      // Disable "thinking" on 2.5-flash — we want a direct answer, not internal
-      // reasoning that eats the output budget. Ignored by non-thinking models.
+
       thinkingConfig: { thinkingBudget: 0 },
     },
   };
@@ -173,10 +138,6 @@ async function callGemini(
   const text: string = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
   return parseVisionJson(text);
 }
-
-// ─────────────────────────────────────────────────────────────────────
-// Provider: Groq Llama-4-Scout (free fallback)
-// ─────────────────────────────────────────────────────────────────────
 
 async function callGroqVision(
   frame_base64: string,
@@ -206,10 +167,6 @@ async function callGroqVision(
   const raw = completion.choices[0]?.message?.content || "{}";
   return parseVisionJson(raw);
 }
-
-// ─────────────────────────────────────────────────────────────────────
-// Shared prompt + parser
-// ─────────────────────────────────────────────────────────────────────
 
 function buildVisionPrompt(narration_context: string, app_name: string): string {
   return `You are analyzing a single frame from a tutorial video about the app "${app_name}".

@@ -17,7 +17,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const elementList = ui_element_names.join(", ");
 
-    // Build optional context blocks from URL + fallback web search
     const urlBlock = current_url
       ? `\n\nCURRENT BROWSER PAGE:\n- URL: ${current_url}\n- Title: ${(page_title || "").slice(0, 120)}\n\nUse this to figure out EXACTLY where the user is and what the right path is FROM HERE. If the task requires navigating to a different page first, include that navigation step. If the user is already on the right page, skip straight to the action.`
       : "";
@@ -26,7 +25,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ? `\n\nRELEVANT DOCUMENTATION FROM THE WEB (use this as ground truth — it's more current than your training data):\n"""\n${String(web_context).slice(0, 3000)}\n"""`
       : "";
 
-    // Use Groq with a detailed system prompt that has deep software knowledge
     const completion = await groq.chat.completions.create({
       model: "llama-3.3-70b-versatile",
       messages: [
@@ -69,7 +67,7 @@ Return ONLY: {"steps":["Click X","Select Y"],"target_elements":["X","Y"]}`,
           target_elements: parsed.target_elements || [],
         });
       } catch {
-        // Fall through
+
       }
     }
 

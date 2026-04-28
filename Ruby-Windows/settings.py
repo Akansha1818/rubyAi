@@ -1,16 +1,3 @@
-"""Ruby user settings — persisted to %APPDATA%\\Ruby\\settings.json.
-
-Single source of truth for all runtime-tunable knobs (mic sensitivity,
-TTS voice, click radius, vision toggle, theme, etc.). Subsystems read
-from here on each loop iteration so changes apply live without restart.
-
-Usage:
-    from settings import settings
-    threshold = settings.get("mic_threshold_normal", 450)
-
-    settings.set("click_radius", 120)      # fires listeners
-    settings.save()                        # persists to disk
-"""
 
 import json
 import os
@@ -18,28 +5,22 @@ import sys
 import threading
 from typing import Any
 
-
 DEFAULTS: dict[str, Any] = {
-    # Voice
     "mic_threshold_normal": 450,
     "mic_threshold_exclusive": 1800,
     "tts_voice": "en-US-AriaNeural",
-    "tts_rate": 30,  # percentage offset, -50..+50 (matches old hardcoded +30%)
+    "tts_rate": 30,
 
-    # Guidance
     "click_radius": 80,
     "text_input_advance_sec": 2.0,
     "vision_fallback_enabled": True,
     "browser_context_enabled": True,
 
-    # Appearance
-    "theme": "light",  # "light" | "dark"
+    "theme": "light",
 
-    # Flags / state
     "browser_ext_nudged": False,
     "browser_ext_reminder_suppressed": False,
 }
-
 
 def _get_settings_path() -> str:
     if sys.platform == "win32":
@@ -51,7 +32,6 @@ def _get_settings_path() -> str:
             "XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config")
         )
     return os.path.join(base, "Ruby", "settings.json")
-
 
 class _Settings:
     def __init__(self):
@@ -66,7 +46,6 @@ class _Settings:
             with open(self._path, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             if isinstance(loaded, dict):
-                # Merge onto defaults so new keys pick up new defaults
                 with self._lock:
                     self._data = {**DEFAULTS, **loaded}
         except (FileNotFoundError, json.JSONDecodeError):
@@ -106,7 +85,6 @@ class _Settings:
             self._fire(k, v)
 
     def on_change(self, callback) -> None:
-        """Register a callback(key, value) that fires on any setting change."""
         self._listeners.append(callback)
 
     def _fire(self, key: str, value: Any) -> None:
@@ -115,6 +93,5 @@ class _Settings:
                 cb(key, value)
             except Exception as e:
                 print(f"[settings] listener error: {e}", flush=True)
-
 
 settings = _Settings()

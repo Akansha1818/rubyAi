@@ -1,70 +1,49 @@
-// Ruby Browser Extension — Content Script
-//
-// Scans the current page (including shadow DOM + iframes) for visible
-// interactive elements, converts their positions to PHYSICAL screen pixels
-// (so Ruby's cursor can target them accurately on Retina / high-DPI displays),
-// and hands them off to the background service worker — which forwards
-// everything to the Ruby desktop app over http://127.0.0.1:48833.
-//
-// The content script does NOT fetch directly — all network goes through the
-// service worker to avoid content-script CORS and keep network code in one
-// place.
 
 (function () {
   "use strict";
 
-  // Don't double-register inside the same frame
   if (window.__ruby_content_installed) return;
   window.__ruby_content_installed = true;
 
-  // ── Element scanning ─────────────────────────────────────────────
-
   const SELECTORS = [
-    // Standard interactive
+
     "a", "button",
     "input:not([type=hidden])",
     "select", "textarea", "summary", "details",
-    // ARIA roles
+
     "[role='button']", "[role='link']", "[role='tab']",
     "[role='menuitem']", "[role='option']", "[role='checkbox']",
     "[role='radio']", "[role='switch']", "[role='combobox']",
     "[role='searchbox']", "[role='textbox']", "[role='listbox']",
     "[role='menu']", "[role='menubar']",
-    // Event handlers / test hooks
+
     "[onclick]", "[tabindex]",
     "[data-testid]", "[data-test]", "[data-test-id]",
     "[data-action]", "[data-click]",
-    // Accessibility labels
+
     "[aria-label]", "[aria-labelledby]",
-    // Class-based buttons (Webflow, Tailwind, Bootstrap, material, etc.)
+
     "[class*='button' i]", "[class*='btn' i]",
     "[class*='link' i]", "[class*='clickable' i]",
     "[class*='cta' i]", "[class*='nav-item' i]",
     "[class*='menu-item' i]", "[class*='tab-item' i]",
-    // Text / media
+
     "h1", "h2", "h3", "h4",
     "img[alt]:not([alt=''])",
     "video", "label",
-    // Form fields (broader)
+
     "[contenteditable='true']",
     "form",
   ].join(",");
 
   const MAX_ELEMENTS_PER_FRAME = 600;
 
-  // ── Shadow DOM + iframe traversal ────────────────────────────────
-
-  /**
-   * Walk the real DOM plus every open shadow root, yielding every element
-   * that matches the selector. Closed shadow roots are not traversable
-   * from content scripts — nothing we can do about that.
-   */
   function* walkMatches(root, selector) {
-    // Match elements in the current root
+
     for (const el of root.querySelectorAll(selector)) {
       yield el;
     }
-    // Descend into shadow roots
+
     const all = root.querySelectorAll("*");
     for (const el of all) {
       if (el.shadowRoot && el.shadowRoot.mode === "open") {
@@ -73,25 +52,6 @@
     }
   }
 
-  // ── Coordinate conversion ────────────────────────────────────────
-
-  /**
-   * Convert a viewport-relative DOMRect to screen coordinates.
-   *
-   * IMPORTANT: we send coordinates in the SAME coordinate space that the
-   * desktop app uses for `SetCursorPos`. On Windows, that's "logical"
-   * CSS-style pixels when the app is DPI-aware (Ruby is). Multiplying by
-   * devicePixelRatio used to double the offset on high-DPI displays and
-   * landed the cursor ~100-300px to the right of the real element.
-   *
-   * `window.screenX/screenY` gives the browser window's top-left in
-   * logical screen pixels. `outerHeight - innerHeight` is the browser
-   * chrome height (titlebar, tabs, address bar, bookmarks bar).
-   *
-   * If the Mac port needs DPR multiplication later, it can apply that
-   * transformation on its side when reading our coordinates — keeping
-   * this function simple and correct on Windows.
-   */
   function rectToScreen(rect) {
     const chromeHeight = window.outerHeight - window.innerHeight;
     const chromeWidth = (window.outerWidth - window.innerWidth) / 2;
@@ -107,17 +67,11 @@
     };
   }
 
-  // ── Visibility + label extraction ────────────────────────────────
-
   function isVisible(rect, el) {
     if (rect.width < 4 || rect.height < 4) return false;
     if (rect.top > window.innerHeight || rect.bottom < 0) return false;
     if (rect.left > window.innerWidth || rect.right < 0) return false;
-    // Also reject CSS-hidden elements (display:none, visibility:hidden,
-    // opacity:0, or pointer-events:none). LinkedIn keeps duplicate
-    // "Settings & Privacy" nav items pre-rendered but hidden at page
-    // top — without this check they get included in the scan and the
-    // matcher picks them over the real visible dropdown item.
+
     if (el) {
       try {
         const cs = window.getComputedStyle(el);
@@ -149,13 +103,107 @@
     return label;
   }
 
-  // ── Main scan ────────────────────────────────────────────────────
+  function extractFieldLabel(el) {
+
+    try {
+      const id = el.id;
+      if (id) {
+        const byFor = document.querySelector(`label[for="${CSS.escape(id)}"]`);
+        if (byFor && byFor.innerText) {
+          return byFor.innerText.trim().slice(0, 120);
+        }
+      }
+    } catch (e) {}
+
+    try {
+      const ids = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
+      if (ids.length) {
+        const parts = [];
+        for (const id of ids) {
+          const ref = document.getElementById(id);
+          if (ref && ref.innerText) parts.push(ref.innerText.trim());
+        }
+        if (parts.length) return parts.join(" ").slice(0, 120);
+      }
+    } catch (e) {}
+
+    const direct = el.getAttribute("aria-label") ||
+                   el.getAttribute("title") ||
+                   el.getAttribute("placeholder") ||
+                   "";
+    if (direct.trim()) return direct.trim().slice(0, 120);
+
+    try {
+      let node = el;
+      for (let depth = 0; depth < 10 && node && node.parentElement; depth++) {
+        node = node.parentElement;
+
+        const heading = node.querySelector(
+          'div[role="heading"], h1, h2, h3, h4, [aria-level]'
+        );
+        if (heading && heading.innerText) {
+          const t = heading.innerText.trim();
+          if (t && t.length >= 2) return t.slice(0, 120);
+        }
+
+        const children = Array.from(node.childNodes);
+        const firstText = children
+          .filter((n) => n.nodeType === 1 || n.nodeType === 3)
+          .map((n) => (n.innerText || n.textContent || "").trim())
+          .find((t) => t && t.length >= 2 && t.length <= 160);
+        if (firstText && !firstText.includes(el.textContent || "")) {
+          return firstText.slice(0, 120);
+        }
+      }
+    } catch (e) {}
+
+    const fallback = (el.innerText || el.value || "").trim();
+    return fallback.slice(0, 120);
+  }
+
+  function classifyFieldKind(el) {
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    const inputType = (el.getAttribute("type") || "").toLowerCase();
+
+    if (tag === "textarea") return "textarea";
+    if (tag === "select" || role === "combobox" || role === "listbox") return "dropdown";
+    if (tag === "input") {
+      if (inputType === "checkbox") return "checkbox";
+      if (inputType === "radio") return "radio";
+      if (inputType === "file") return "file";
+      if (inputType === "date") return "date";
+      if (inputType === "email") return "email";
+      if (inputType === "tel") return "tel";
+      if (inputType === "number") return "number";
+      if (inputType === "url") return "url";
+      return "text";
+    }
+    if (role === "checkbox") return "checkbox";
+    if (role === "radio") return "radio";
+    if (role === "textbox" || role === "searchbox" || role === "spinbutton") return "text";
+    if (el.getAttribute("contenteditable") === "true") return "text";
+    return "";
+  }
+
+  function isFormField(el) {
+    const kind = classifyFieldKind(el);
+    return Boolean(kind);
+  }
 
   function addElement(elements, seen, el, count) {
     const rect = el.getBoundingClientRect();
     if (!isVisible(rect, el)) return count;
 
-    const label = extractLabel(el);
+    const fieldKind = classifyFieldKind(el);
+    const isField = Boolean(fieldKind);
+
+    let label;
+    if (isField) {
+      label = extractFieldLabel(el);
+    } else {
+      label = extractLabel(el);
+    }
     if (!label) return count;
 
     const key = `${label}|${Math.round(rect.left)}|${Math.round(rect.top)}`;
@@ -163,7 +211,7 @@
     seen.add(key);
 
     const coords = rectToScreen(rect);
-    elements.push({
+    const payload = {
       label,
       x: coords.x,
       y: coords.y,
@@ -172,8 +220,63 @@
       tag: el.tagName.toLowerCase(),
       role: el.getAttribute("role") || el.tagName.toLowerCase(),
       frame: window.self === window.top ? "top" : "iframe",
-    });
+    };
+    if (isField) {
+      payload.form_field = true;
+      payload.field_kind = fieldKind;
+      const inputType = (el.getAttribute("type") || "").toLowerCase();
+      if (inputType) payload.input_type = inputType;
+
+      if (fieldKind === "dropdown") {
+        payload.options = extractDropdownOptions(el);
+      }
+
+      const groupName = el.getAttribute("name") || "";
+      if (groupName && (fieldKind === "radio" || fieldKind === "checkbox")) {
+        payload.group = groupName;
+      }
+
+      if (fieldKind === "file") {
+        payload.accept = el.getAttribute("accept") || "";
+      }
+
+      if (el.required || el.getAttribute("aria-required") === "true" ||
+          el.hasAttribute("required")) {
+        payload.required = true;
+      }
+    }
+    elements.push(payload);
     return count + 1;
+  }
+
+  function extractDropdownOptions(el) {
+    const options = [];
+    try {
+
+      if (el.tagName.toLowerCase() === "select") {
+        for (const opt of el.querySelectorAll("option")) {
+          const v = (opt.innerText || opt.value || "").trim();
+          if (v) options.push(v);
+        }
+        return options.slice(0, 30);
+      }
+
+      const ariaControls = el.getAttribute("aria-controls");
+      let listbox = null;
+      if (ariaControls) {
+        listbox = document.getElementById(ariaControls);
+      }
+      if (!listbox) {
+        listbox = el.querySelector("[role='listbox']");
+      }
+      if (listbox) {
+        for (const opt of listbox.querySelectorAll("[role='option']")) {
+          const v = (opt.innerText || "").trim();
+          if (v) options.push(v);
+        }
+      }
+    } catch (e) {}
+    return options.slice(0, 30);
   }
 
   function scan() {
@@ -182,16 +285,12 @@
     let count = 0;
 
     try {
-      // ── Pass 1: standard selectors ───────────────────────────
+
       for (const el of walkMatches(document, SELECTORS)) {
         if (count >= MAX_ELEMENTS_PER_FRAME) break;
         count = addElement(elements, seen, el, count);
       }
 
-      // ── Pass 2: fallback — anything with cursor:pointer ──────
-      // Catches JS-bound click handlers on plain <div>s (Webflow,
-      // React apps, custom component libraries) that don't use
-      // semantic HTML or ARIA roles.
       if (count < 50 && document.body) {
         const allDivs = document.querySelectorAll("div, span, li");
         for (const el of allDivs) {
@@ -212,13 +311,6 @@
     return elements;
   }
 
-  // ── Background-worker messaging ─────────────────────────────────
-
-  /**
-   * Forward elements to the background service worker. The SW handles
-   * the actual fetch to localhost:48833 — content scripts can't reliably
-   * hit localhost without CORS/host_permissions gymnastics.
-   */
   function sendToWorker(elements) {
     try {
       const msg = {
@@ -228,17 +320,13 @@
         pageTitle: document.title,
       };
       const p = chrome.runtime.sendMessage(msg);
-      // sendMessage returns a Promise in MV3 — swallow rejections
+
       if (p && typeof p.catch === "function") p.catch(() => {});
     } catch (e) {
-      // Extension context invalidated (e.g., reload) — just stop
+
     }
   }
 
-  // ── Heartbeat ────────────────────────────────────────────────────
-
-  // Only top frame drives the heartbeat. Iframes respond to on-demand
-  // requests from the SW — they don't send on a timer (would duplicate).
   const IS_TOP = window.self === window.top;
 
   let lastScanTime = 0;
@@ -248,7 +336,7 @@
   function maybeScan(force) {
     const now = Date.now();
     if (!force && now - lastScanTime < MIN_SCAN_INTERVAL_MS) return;
-    // Skip hidden tabs — no point scanning a background tab
+
     if (!force && document.hidden) return;
 
     lastScanTime = now;
@@ -258,10 +346,9 @@
   }
 
   if (IS_TOP) {
-    // Initial scan after DOM settles
+
     setTimeout(function () { maybeScan(true); }, 500);
 
-    // Re-scan when the user scrolls, resizes, or focus changes
     let scrollTimer = null;
     function debouncedScan() {
       clearTimeout(scrollTimer);
@@ -273,24 +360,19 @@
       if (!document.hidden) maybeScan(true);
     });
 
-    // Lightweight heartbeat — only fires when the tab is visible.
-    // Keeps Ruby's view fresh without hammering background tabs.
     setInterval(function () { maybeScan(); }, 3000);
   }
-
-  // ── On-demand scan from the SW (includes iframes) ───────────────
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (msg && msg.type === "RUBY_SCAN_NOW") {
       const elements = scan();
       try { sendResponse({ elements, frame: IS_TOP ? "top" : "iframe" }); } catch (e) {}
-      // Also forward fresh results for the cache
+
       sendToWorker(elements);
     }
-    return true; // async-safe
+    return true;
   });
 
-  // Expose a tiny debug API on the page console
   window.__ruby_debug = {
     lastScan: function () { return scan(); },
     lastCount: function () { return lastElementCount; },

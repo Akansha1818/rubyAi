@@ -1,12 +1,4 @@
-/**
- * POST /api/auth/verify-otp
- * Body: { email, token } — token is the 6-digit code from the signup email
- * Returns: { access_token, refresh_token, user: { id, email } }
- *
- * Called by the Ruby desktop client after a signup whose `needs_verification`
- * flag was true. Supabase must be configured with an OTP-style email template
- * (Auth → Email Templates → Confirm signup → use `{{ .Token }}` not the link).
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 

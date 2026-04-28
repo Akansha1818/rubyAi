@@ -1,21 +1,8 @@
-// Rotating-key Groq client.
-//
-// Supports up to 15 Groq API keys from the environment:
-//   GROQ_API_KEY     (legacy / fallback)
-//   GROQ_API_KEY_1, GROQ_API_KEY_2, ..., GROQ_API_KEY_15
-//
-// On every request, the wrapper picks a key from the pool. If a key hits
-// a rate-limit / quota error (429) or fails with any transient error, it's
-// temporarily marked "cooling down" and the next key is tried automatically.
-// A key becomes usable again after COOLDOWN_MS.
-//
-// Public surface matches the old `groq` export so existing endpoints work
-// unchanged: `groq.chat.completions.create(...)`, `groq.audio.transcriptions.create(...)`, etc.
 
 import Groq from "groq-sdk";
 
 const MAX_KEYS = 15;
-const COOLDOWN_MS = 60_000; // 60 seconds — enough for most RPM resets
+const COOLDOWN_MS = 60_000;
 
 interface KeyEntry {
   key: string;
@@ -28,7 +15,6 @@ interface KeyEntry {
 function loadKeys(): KeyEntry[] {
   const keys: KeyEntry[] = [];
 
-  // Primary (legacy name)
   const primary = process.env.GROQ_API_KEY;
   if (primary && primary.length > 10) {
     keys.push({
@@ -40,12 +26,11 @@ function loadKeys(): KeyEntry[] {
     });
   }
 
-  // Numbered keys
   for (let i = 1; i <= MAX_KEYS; i++) {
     const envName = `GROQ_API_KEY_${i}`;
     const value = process.env[envName];
     if (value && value.length > 10) {
-      // Skip duplicates of the primary key
+
       if (!keys.some((k) => k.key === value)) {
         keys.push({
           key: value,
@@ -71,10 +56,6 @@ function loadKeys(): KeyEntry[] {
 const pool = loadKeys();
 let rotationIndex = 0;
 
-/**
- * Get the next available key index (round-robin, skipping cooling keys).
- * Returns -1 if ALL keys are in cooldown.
- */
 function pickKeyIndex(): number {
   const now = Date.now();
   for (let attempt = 0; attempt < pool.length; attempt++) {
@@ -103,21 +84,12 @@ function isRetryable(err: unknown): boolean {
   );
 }
 
-/**
- * Build a one-shot Groq client pinned to a specific key. We make a fresh
- * client per call because each key has its own auth header.
- */
 function clientFor(key: string): Groq {
   return new Groq({ apiKey: key });
 }
 
-/**
- * Proxy that mirrors the official Groq client's shape but transparently
- * rotates keys on failure. Each method call walks every healthy key until
- * one succeeds or all fail.
- */
 function createRotatingProxy() {
-  // Shape we care about: .chat.completions.create(...) and .audio.transcriptions.create(...)
+
   const paths: Array<string[]> = [
     ["chat", "completions", "create"],
     ["audio", "transcriptions", "create"],
@@ -146,7 +118,7 @@ function createRotatingProxy() {
         const entry = pool[idx];
         try {
           const client = clientFor(entry.key);
-          // Walk the client to the leaf method matching `path`
+
           let target: any = client;
           for (const seg of path.slice(0, -1)) target = target[seg];
           const result = await target[leaf](...args);
@@ -156,9 +128,9 @@ function createRotatingProxy() {
           lastErr = err;
           if (isRetryable(err)) {
             markKeyCooling(idx, err instanceof Error ? err.message : String(err));
-            continue; // try next key
+            continue;
           }
-          // Non-retryable (400, auth, malformed request) → bail immediately
+
           throw err;
         }
       }
@@ -171,7 +143,6 @@ function createRotatingProxy() {
 
 export const groq = createRotatingProxy() as Groq;
 
-/** Debug helper — expose pool state for /api/health or logging. */
 export function groqPoolStatus() {
   const now = Date.now();
   return pool.map((k) => ({

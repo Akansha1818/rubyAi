@@ -1,11 +1,6 @@
-"""FlowLayout — wraps child widgets to next row on resize.
-
-Adapted from Qt's official flowlayout example. PySide6 doesn't ship
-one, so we copy the standard implementation."""
 
 from PySide6.QtCore import Qt, QRect, QSize, QPoint
 from PySide6.QtWidgets import QLayout, QSizePolicy, QWidgetItem
-
 
 class FlowLayout(QLayout):
     def __init__(self, parent=None, margin=0, h_spacing=16, v_spacing=16):

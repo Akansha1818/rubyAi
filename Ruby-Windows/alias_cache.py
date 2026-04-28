@@ -1,14 +1,8 @@
-"""Dynamic alias cache for UI target label variants.
-
-Caches LLM-generated alias lists keyed on (app_name, target). Disk-persists
-to %APPDATA%\\Ruby\\alias_cache.json (cross-platform via sys.platform).
-"""
 
 import json
 import os
 import sys
 import threading
-
 
 def _cache_path() -> str:
     if sys.platform == "win32":
@@ -18,7 +12,6 @@ def _cache_path() -> str:
     else:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
     return os.path.join(base, "Ruby", "alias_cache.json")
-
 
 class AliasCache:
     def __init__(self):
@@ -63,6 +56,5 @@ class AliasCache:
         with self._lock:
             self._data[k] = list(aliases)
         threading.Thread(target=self._save, daemon=True).start()
-
 
 alias_cache = AliasCache()

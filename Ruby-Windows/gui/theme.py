@@ -1,11 +1,5 @@
-"""Color and typography tokens for Ruby's Wispr Flow-inspired theme.
-
-Single source of truth for all visual constants. Both light and dark
-palettes live here; `get_qss()` builds the stylesheet at runtime so
-theme switching is just a re-apply."""
 
 from dataclasses import dataclass
-
 
 @dataclass(frozen=True)
 class Palette:
@@ -20,7 +14,6 @@ class Palette:
     accent_hover: str
     danger: str
     success: str
-
 
 LIGHT = Palette(
     bg="#F6F2EC",
@@ -50,18 +43,14 @@ DARK = Palette(
     success="#4ADE80",
 )
 
-
 FONT_SERIF = '"DM Serif Display", "Playfair Display", Georgia, serif'
 FONT_SANS = '"Inter", "Segoe UI", -apple-system, sans-serif'
-# Inter is now bundled — the font-family: "Inter" will resolve to the
-# loaded .ttf files rather than falling back to Segoe UI.
-
 
 def get_qss(palette: Palette) -> str:
     p = palette
     return f"""
     /* ── Base ─────────────────────────────────────────────────────── */
-    QMainWindow, QDialog, #AppRoot {{
+    QMainWindow, QDialog,
         background: {p.bg};
         color: {p.text};
         font-family: {FONT_SANS};
@@ -109,19 +98,17 @@ def get_qss(palette: Palette) -> str:
     }}
 
     /* ── Sidebar ──────────────────────────────────────────────────── */
-    #Sidebar {{
+
         background: {p.bg};
         border-right: 1px solid {p.border};
     }}
 
-    #SidebarLogo {{
         font-family: {FONT_SERIF};
         font-size: 22px;
         color: {p.text};
         padding: 24px 24px 32px 24px;
     }}
 
-    #SidebarNavItem {{
         background: transparent;
         border: none;
         color: {p.text_muted};
@@ -131,54 +118,46 @@ def get_qss(palette: Palette) -> str:
         font-weight: 500;
     }}
 
-    #SidebarNavItem:hover {{
         color: {p.text};
     }}
 
-    #SidebarNavItem[active="true"] {{
         color: {p.accent};
         font-weight: 600;
     }}
 
-    #SidebarStatus {{
         color: {p.text_muted};
         padding: 8px 24px;
         font-size: 12px;
     }}
 
     /* ── Cards ────────────────────────────────────────────────────── */
-    #Card, #RoutineCard, #SettingsCard, #HelpCard, #StatCard {{
+
         background: {p.surface};
         border: 1px solid {p.border};
         border-radius: 18px;
     }}
 
-    #RoutineCard:hover {{
         background: {p.surface_hover};
     }}
 
-    #HeroCard {{
-        background: #1C1A17;
+        background:
         border-radius: 20px;
         border: none;
     }}
 
-    #HeroCard QLabel[role="heroTitle"] {{
         font-family: {FONT_SERIF};
         font-size: 30px;
-        color: #F5F1EA;
+        color:
         background: transparent;
     }}
 
-    #HeroCard QLabel[role="heroSub"] {{
-        color: #B8B0A3;
+        color:
         font-size: 13px;
         background: transparent;
     }}
 
-    #HeroCard QPushButton {{
-        background: #F5F1EA;
-        color: #1C1A17;
+        background:
+        color:
         border: none;
         border-radius: 10px;
         padding: 10px 22px;
@@ -186,17 +165,14 @@ def get_qss(palette: Palette) -> str:
         font-weight: 600;
     }}
 
-    #HeroCard QPushButton:hover {{
-        background: #FFFFFF;
+        background:
     }}
 
-    #StatCard QLabel[role="statNum"] {{
         font-family: {FONT_SERIF};
         font-size: 34px;
         color: {p.text};
     }}
 
-    #StatCard QLabel[role="statLabel"] {{
         color: {p.text_muted};
         font-size: 13px;
     }}
@@ -334,7 +310,6 @@ def get_qss(palette: Palette) -> str:
         outline: none;
     }}
     """
-
 
 def current_palette(theme: str) -> Palette:
     return DARK if theme == "dark" else LIGHT

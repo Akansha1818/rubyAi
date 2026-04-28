@@ -1,11 +1,4 @@
-/**
- * POST /api/routines/delete
- * Body: { name }
- * Headers: Authorization: Bearer <access_token>
- *
- * Deletes a routine by (user_id, name).
- * Protected by requireAuth.
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 

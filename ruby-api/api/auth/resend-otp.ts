@@ -1,12 +1,4 @@
-/**
- * POST /api/auth/resend-otp
- * Body: { email }
- * Returns: { ok: true } or { error: "..." }
- *
- * Re-sends the signup confirmation email (6-digit OTP) for a user whose
- * original code expired or was lost. No-op if the user is already
- * confirmed — Supabase returns 200 in that case which we pass through.
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 

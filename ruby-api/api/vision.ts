@@ -36,7 +36,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const raw = completion.choices[0]?.message?.content || "[]";
 
-    // Extract JSON array from response (handle markdown code blocks)
     const jsonMatch = raw.match(/\[[\s\S]*\]/);
     let elements: unknown[] = [];
     if (jsonMatch) {

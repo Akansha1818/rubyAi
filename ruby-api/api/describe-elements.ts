@@ -2,31 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { validateRequest } from "../lib/validate";
 import { groq } from "../lib/groq";
 
-/**
- * POST /api/describe-elements
- *
- * Given a screenshot of a browser page + a list of step instructions,
- * return a rich visual description for EACH step so the desktop client
- * can re-match to the live DOM by description (avoids coord-drift that
- * comes from using the vision LLM's raw coordinates directly).
- *
- * Key speed trick: ONE vision call returns descriptions for ALL N steps.
- *
- * Request body:
- *   {
- *     screenshot_base64: string,   // PNG base64 of current browser viewport
- *     steps: string[],             // e.g. ["Click Compose", "Type recipient email in To field"]
- *     app_name?: string,           // e.g. "Gmail", "ChatGPT"
- *   }
- *
- * Response:
- *   { descriptions: string[] }     // one per input step, same length
- *
- * A description is a short visual phrase that uniquely identifies the
- * target element by color/position/neighbors. The desktop client then
- * fuzzy-matches this description against its DOM-scanned element labels.
- * Example: "the blue Compose button in the top-left sidebar, above Inbox"
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["screenshot_base64", "steps"])) return;
 
@@ -73,9 +48,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Unknown error";
     console.error("describe-elements error:", msg);
-    // Graceful degradation — return empty strings so caller falls back
-    // to plain DOM matching. Never 5xx here; a vision failure must not
-    // break guidance.
+
     return res.status(200).json({
       descriptions: steps.map(() => ""),
       error: msg.slice(0, 200),

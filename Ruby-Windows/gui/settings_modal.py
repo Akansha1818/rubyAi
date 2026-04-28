@@ -1,16 +1,3 @@
-"""Wispr Flow-style Settings modal — category sidebar + content pane.
-
-Layout:
-  ┌────────────────────────┬──────────────────────────────────────┐
-  │  SETTINGS              │  Account                             │
-  │  ▸ Voice               │                                      │
-  │  ▸ Guidance            │  Email     user@email.com            │
-  │                        │                                      │
-  │  ACCOUNT               │  Profile   ●                         │
-  │  ● Account             │                                      │
-  │                        │  [Sign out]  [Delete account]  [Save]│
-  └────────────────────────┴──────────────────────────────────────┘
-"""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -21,7 +8,6 @@ from PySide6.QtWidgets import (
 
 from gui.theme import get_qss, current_palette, FONT_SERIF
 from settings import settings, DEFAULTS
-
 
 class _NavItem(QPushButton):
     def __init__(self, label: str, parent=None):
@@ -36,7 +22,6 @@ class _NavItem(QPushButton):
             "QPushButton:checked { background: #F3EEFF; color: #7C3AED; font-weight: 600; }"
         )
 
-
 class _SectionLabel(QLabel):
     def __init__(self, text: str, parent=None):
         super().__init__(text, parent)
@@ -45,9 +30,7 @@ class _SectionLabel(QLabel):
             "letter-spacing: 1px; padding: 16px 16px 6px 16px; background: transparent;"
         )
 
-
 class _FormRow(QWidget):
-    """Label on the left, control on the right — Wispr style."""
     def __init__(self, label: str, control: QWidget, parent=None):
         super().__init__(parent)
         row = QHBoxLayout(self)
@@ -58,7 +41,6 @@ class _FormRow(QWidget):
         lbl.setStyleSheet("font-size: 14px;")
         row.addWidget(lbl)
         row.addWidget(control, 1)
-
 
 class _SliderWithValue(QWidget):
     def __init__(self, minimum, maximum, value, suffix="", on_change=None):
@@ -81,11 +63,6 @@ class _SliderWithValue(QWidget):
         layout.addWidget(self._slider, 1)
         layout.addWidget(self._label)
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Content pages
-# ─────────────────────────────────────────────────────────────────────
-
 class _VoicePage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -97,15 +74,12 @@ class _VoicePage(QWidget):
         layout.addWidget(title)
         layout.addSpacing(16)
 
-        # Mic sensitivity
         layout.addWidget(_FormRow("Microphone sensitivity",
             _SliderWithValue(200, 1500, settings.get("mic_threshold_normal"),
                              on_change=lambda v: settings.set("mic_threshold_normal", v))))
-        # Recording sensitivity
         layout.addWidget(_FormRow("Recording sensitivity",
             _SliderWithValue(800, 3000, settings.get("mic_threshold_exclusive"),
                              on_change=lambda v: settings.set("mic_threshold_exclusive", v))))
-        # TTS voice
         combo = QComboBox()
         combo.addItems(["en-US-AriaNeural", "en-US-JennyNeural", "en-US-GuyNeural",
                          "en-GB-SoniaNeural", "en-GB-RyanNeural", "en-AU-NatashaNeural"])
@@ -114,12 +88,10 @@ class _VoicePage(QWidget):
         combo.currentTextChanged.connect(lambda v: settings.set("tts_voice", v))
         layout.addWidget(_FormRow("TTS voice", combo))
 
-        # TTS speed
         layout.addWidget(_FormRow("TTS speed",
             _SliderWithValue(-50, 50, settings.get("tts_rate"), suffix="%",
                              on_change=lambda v: settings.set("tts_rate", v))))
         layout.addStretch(1)
-
 
 class _GuidancePage(QWidget):
     def __init__(self, parent=None):
@@ -151,7 +123,6 @@ class _GuidancePage(QWidget):
         layout.addWidget(_FormRow("Browser page context", browser))
         layout.addStretch(1)
 
-
 class _AccountPage(QWidget):
     def __init__(self, auth_client=None, parent=None):
         super().__init__(parent)
@@ -164,13 +135,11 @@ class _AccountPage(QWidget):
         layout.addWidget(title)
         layout.addSpacing(20)
 
-        # Email (read-only)
         email = self._auth.email if self._auth else "Not signed in"
         email_lbl = QLabel(email)
         email_lbl.setStyleSheet("font-size: 14px; color: #1C1A17;")
         layout.addWidget(_FormRow("Email", email_lbl))
 
-        # Profile picture placeholder
         initial = email[0].upper() if email and email != "Not signed in" else "?"
         avatar = QLabel(initial)
         avatar.setFixedSize(40, 40)
@@ -183,7 +152,6 @@ class _AccountPage(QWidget):
 
         layout.addStretch(1)
 
-        # Footer: Sign out + Delete account + Save
         footer = QHBoxLayout()
         footer.setSpacing(12)
 
@@ -225,17 +193,11 @@ class _AccountPage(QWidget):
         layout.addLayout(footer)
 
     def _sign_out(self):
-        """Sign out, close the main window + modal, return to the auth
-        screen. The process keeps running so voice + overlay stay alive
-        during the transition."""
-        # Walk up to find the SettingsModal (QDialog) and its parent main window
         modal = self
         while modal is not None and not isinstance(modal, QDialog):
             modal = modal.parent()
         main_window = modal.parent() if modal is not None else None
 
-        # Close the modal first so focus returns cleanly before the
-        # main window gets torn down.
         if modal is not None:
             try:
                 modal.accept()
@@ -251,14 +213,12 @@ class _AccountPage(QWidget):
         except Exception as e:
             print(f"[settings] signout routing failed: {e}", flush=True)
 
-        # Fallback: old behavior if something went wrong
         if self._auth:
             self._auth.sign_out()
         from PySide6.QtWidgets import QApplication
         QApplication.instance().quit()
 
     def _wipe_data(self):
-        """Nuke all local + cloud routines and learned data."""
         reply = QMessageBox.warning(
             self,
             "Delete all my data?",
@@ -285,11 +245,6 @@ class _AccountPage(QWidget):
             "All your routines and learned data have been deleted.",
         )
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Main settings modal
-# ─────────────────────────────────────────────────────────────────────
-
 class SettingsModal(QDialog):
     def __init__(self, parent=None, auth_client=None):
         super().__init__(parent)
@@ -308,7 +263,6 @@ class SettingsModal(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # ── Left sidebar ──
         sidebar = QWidget()
         sidebar.setFixedWidth(200)
         sidebar.setStyleSheet(f"background: {p.bg}; border-right: 1px solid {p.border};")
@@ -335,14 +289,12 @@ class SettingsModal(QDialog):
 
         sl.addStretch(1)
 
-        # Version
         ver = QLabel("Ruby v1.0.0")
         ver.setStyleSheet("color: #B8B0A3; font-size: 11px; padding: 8px 16px;")
         sl.addWidget(ver)
 
         layout.addWidget(sidebar)
 
-        # ── Content stack ──
         self._stack = QStackedWidget()
         self._stack.setStyleSheet(f"background: {p.surface};")
         self._stack.addWidget(_VoicePage())
@@ -350,7 +302,6 @@ class SettingsModal(QDialog):
         self._stack.addWidget(_AccountPage(auth_client=auth_client))
         layout.addWidget(self._stack, 1)
 
-        # Default to Voice
         self._switch(0)
 
     def _switch(self, idx: int):

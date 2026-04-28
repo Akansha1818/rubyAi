@@ -1,8 +1,4 @@
-/**
- * POST /api/auth/refresh
- * Body: { refresh_token }
- * Returns: { access_token, refresh_token, user: { id, email } }
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 
@@ -21,7 +17,6 @@ export default async function handler(req: Request, res: Response) {
       return res.status(401).json({ error: error?.message || "Session expired" });
     }
 
-    // Bump last_active
     if (data.user) {
       await supabaseAdmin
         .from("profiles")

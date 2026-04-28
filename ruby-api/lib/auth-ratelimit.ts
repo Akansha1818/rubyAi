@@ -1,19 +1,4 @@
-/**
- * Stricter rate limits for auth endpoints. Two dimensions per key:
- *   - IP address (prevents a single attacker from brute-forcing many accounts)
- *   - IP + email (prevents an attacker from brute-forcing one specific account)
- *
- * A request is allowed only if BOTH dimensions are under budget.
- * Budgets are chosen per endpoint kind:
- *   signin:      5 attempts / 10 min per IP+email, 20 / 10 min per IP
- *   signup:      3 attempts / hour per IP+email, 10 / hour per IP
- *   verify-otp:  5 attempts / 10 min per IP+email, 20 / 10 min per IP
- *   resend-otp:  3 attempts / hour per IP+email, 10 / hour per IP
- *   oauth-start: 20 / 10 min per IP
- *
- * In-memory store is fine at current scale. When ruby-api scales to multiple
- * instances, swap for Upstash Redis.
- */
+
 import type { Request, Response, NextFunction } from "express";
 
 type Kind =
@@ -49,7 +34,6 @@ interface Entry {
 
 const store = new Map<string, Entry>();
 
-// Periodic sweep — cheap, keeps the map bounded
 setInterval(() => {
   const now = Date.now();
   for (const [k, e] of Array.from(store.entries())) {
@@ -73,7 +57,7 @@ function bump(key: string, windowMs: number, max: number): { allowed: boolean; r
 }
 
 function clientIp(req: Request): string {
-  // Vercel + most proxies set x-forwarded-for; fall back to socket address
+
   const xff = (req.headers["x-forwarded-for"] as string) || "";
   if (xff) return xff.split(",")[0].trim();
   return req.socket.remoteAddress || "unknown";

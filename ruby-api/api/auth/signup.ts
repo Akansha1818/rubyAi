@@ -1,12 +1,4 @@
-/**
- * POST /api/auth/signup
- * Body: { email, password }
- * Returns: { access_token, refresh_token, user: { id, email } }
- *
- * On the "email already registered" case, we look up whether the
- * existing account was created via OAuth (Google/Apple) and guide the
- * user to the right button instead of a generic error.
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 
@@ -42,7 +34,7 @@ export default async function handler(req: Request, res: Response) {
     });
 
     if (error) {
-      // Special handling for the "already registered" family of errors.
+
       const msg = (error.message || "").toLowerCase();
       if (msg.includes("already") || msg.includes("registered") || msg.includes("exists")) {
         const user = await lookupUserByEmail(email);
@@ -63,9 +55,6 @@ export default async function handler(req: Request, res: Response) {
       return res.status(400).json({ error: error.message });
     }
 
-    // If email confirmation is enabled, session is null — signal the
-    // client to show the OTP entry screen. Supabase has already sent
-    // a 6-digit code (template must be configured to use {{ .Token }}).
     if (!data.session) {
       return res.json({
         needs_verification: true,

@@ -1,13 +1,4 @@
-/**
- * POST /api/routines/upsert
- * Body: { name, display_name, app_name, steps, resolution, times_replayed, updated_at }
- * Headers: Authorization: Bearer <access_token>
- *
- * Upserts a routine by (user_id, name). If a routine with that name
- * already exists for this user, it's overwritten. Last-write-wins.
- *
- * Protected by requireAuth.
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 

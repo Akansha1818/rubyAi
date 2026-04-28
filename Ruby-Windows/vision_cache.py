@@ -1,16 +1,9 @@
-"""Vision description cache for browser hybrid-mode steps.
-
-Keyed on (url, step_text) → description. Lets Ruby skip the ~700ms
-vision call when the user replays a flow on the same page. Cache
-persists across launches in %APPDATA%\\Ruby\\vision_cache.json.
-"""
 
 import json
 import os
 import sys
 import threading
 from urllib.parse import urlparse
-
 
 def _cache_path() -> str:
     if sys.platform == "win32":
@@ -21,10 +14,7 @@ def _cache_path() -> str:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
     return os.path.join(base, "Ruby", "vision_cache.json")
 
-
 def _url_key(url: str) -> str:
-    """Normalize URL to a stable cache key — domain + path, no query/fragment.
-    Same page with different ?utm_ or #fragment hits the same cache bucket."""
     if not url:
         return ""
     try:
@@ -37,14 +27,12 @@ def _url_key(url: str) -> str:
     except Exception:
         return url[:200]
 
-
 class VisionCache:
-    """Thread-safe, disk-backed cache of vision descriptions."""
 
     def __init__(self):
         self._path = _cache_path()
         self._lock = threading.Lock()
-        self._data: dict[str, dict[str, str]] = {}  # url_key -> { step_text -> description }
+        self._data: dict[str, dict[str, str]] = {}
         self._load()
 
     def _load(self):
@@ -68,7 +56,6 @@ class VisionCache:
             pass
 
     def get(self, url: str, step_text: str) -> str:
-        """Return cached description or empty string if not found."""
         key = _url_key(url)
         if not key:
             return ""
@@ -86,9 +73,6 @@ class VisionCache:
             return
         with self._lock:
             self._data.setdefault(key, {})[step_k] = description[:200]
-        # Fire-and-forget disk save — lazy so repeat writes don't thrash I/O
         threading.Thread(target=self._save, daemon=True).start()
 
-
-# Module-level singleton
 vision_cache = VisionCache()

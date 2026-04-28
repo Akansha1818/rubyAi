@@ -1,17 +1,3 @@
-"""Action-gated step advancement.
-
-Watches for signals that the user actually performed the step (clicked the
-target element) instead of blindly advancing on a timer.
-
-Signals, in priority order:
-  1. Mouse click near target coordinates (Win32 low-level hook)
-  2. Foreground window or focused-element change
-  3. New UI elements appearing (menu opened, dialog opened)
-  4. Target element vanishing / label changing
-
-Any ONE signal is enough to advance. Timeout falls through and caller decides
-whether to keep waiting or force-advance.
-"""
 
 import ctypes
 import ctypes.wintypes
@@ -20,19 +6,14 @@ import time
 
 user32 = ctypes.windll.user32
 
-# Win32 low-level mouse hook
 WH_MOUSE_LL = 14
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 
-# Win32 low-level keyboard hook
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN = 0x0100
 WM_SYSKEYDOWN = 0x0104
 
-# Declare Win32 signatures explicitly — on 64-bit Python, lParam is a 64-bit
-# pointer that doesn't fit in the default c_int. Without argtypes set, ctypes
-# raises OverflowError on every real mouse event.
 user32.CallNextHookEx.argtypes = [
     ctypes.wintypes.HHOOK, ctypes.c_int,
     ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM,
@@ -48,10 +29,8 @@ user32.SetWindowsHookExW.restype = ctypes.wintypes.HHOOK
 user32.UnhookWindowsHookEx.argtypes = [ctypes.wintypes.HHOOK]
 user32.UnhookWindowsHookEx.restype = ctypes.wintypes.BOOL
 
-
 class _POINT(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
 
 class _MSLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [
@@ -61,7 +40,6 @@ class _MSLLHOOKSTRUCT(ctypes.Structure):
         ("time", ctypes.c_ulong),
         ("dwExtraInfo", ctypes.c_void_p),
     ]
-
 
 LowLevelMouseProc = ctypes.WINFUNCTYPE(
     ctypes.wintypes.LPARAM, ctypes.c_int,
@@ -73,15 +51,7 @@ LowLevelKeyboardProc = ctypes.WINFUNCTYPE(
     ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM,
 )
 
-
 class _InputHook:
-    """Win32 low-level mouse + keyboard hooks running in a dedicated thread.
-
-    - `last_click_xy` — last left-click coordinate
-    - `keystroke_count` — monotonic counter of keydown events, used by the
-      StepWatcher to detect when the user is typing into a field for
-      text-input steps (no click involved).
-    """
 
     def __init__(self):
         self.last_click_xy = None
@@ -136,7 +106,6 @@ class _InputHook:
         if not self._kb_hook_id:
             print("[watcher] Failed to install keyboard hook (typing detection disabled)", flush=True)
 
-        # Pump messages until stopped
         msg = ctypes.wintypes.MSG()
         while self._running:
             if user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0x0001):
@@ -144,15 +113,10 @@ class _InputHook:
                 user32.DispatchMessageW(ctypes.byref(msg))
             time.sleep(0.01)
 
-
-# Backward-compat alias — existing code imports _MouseHook
 _MouseHook = _InputHook
 
-
-# Single shared hook — cheap to leave running for the whole session
 _shared_hook: _MouseHook | None = None
 _hook_lock = threading.Lock()
-
 
 def _get_shared_hook() -> _MouseHook:
     global _shared_hook
@@ -162,7 +126,6 @@ def _get_shared_hook() -> _MouseHook:
             _shared_hook.start()
         return _shared_hook
 
-
 def shutdown_hook():
     global _shared_hook
     with _hook_lock:
@@ -170,35 +133,22 @@ def shutdown_hook():
             _shared_hook.stop()
             _shared_hook = None
 
-
 class StepWatcher:
-    """Waits until evidence the user did the step, then returns.
 
-    Primary signal is ALWAYS a real mouse click — UI diffing alone is too
-    noisy in dynamic apps like VS Code where tooltips, cursors, and minimap
-    churn dozens of elements per second. UI diffs only count as a SECONDARY
-    confirmation for an already-registered click.
-    """
-
-    CLICK_RADIUS = 80  # pixels — generous enough to cover full-width ribbon tabs
-    POLL_INTERVAL = 0.1  # seconds between polls
-    MIN_GRACE = 0.15  # minimum delay before a click can count — just enough to prevent race with cursor animation
-    TEXT_INPUT_ADVANCE_SEC = 2.0  # advance after this much typing for text-input steps
+    CLICK_RADIUS = 80
+    POLL_INTERVAL = 0.1
+    MIN_GRACE = 0.15
+    TEXT_INPUT_ADVANCE_SEC = 2.0
 
     def __init__(self, get_elements_fn, is_running_fn):
-        """
-        get_elements_fn() -> list[dict]   re-scans UI elements
-        is_running_fn()   -> bool          returns False if user said stop/skip
-        """
         self._get_elements = get_elements_fn
         self._is_running = is_running_fn
 
     def snapshot(self, elements: list[dict]) -> set:
-        """Build a quick fingerprint of the current UI — labels + rough position."""
         snap = set()
         for e in elements:
             label = e.get("label", "")
-            x = (e.get("x", 0) // 20) * 20  # bucket to reduce noise
+            x = (e.get("x", 0) // 20) * 20
             y = (e.get("y", 0) // 20) * 20
             snap.add((label, x, y))
         return snap
@@ -215,19 +165,6 @@ class StepWatcher:
         click_radius: int = None,
         is_text_input: bool = False,
     ) -> bool:
-        """Block until the user finishes this step.
-
-        Detection signals:
-        - Click within CLICK_RADIUS of target (primary signal)
-        - For text-input steps: active typing → advance after TEXT_INPUT_ADVANCE_SEC
-          of sustained activity followed by pause
-        - Foreground window change (secondary signal — big UI state shift)
-
-        click_radius: optional per-call override for wider targets.
-        is_text_input: True if the step is "type X" — then we advance on keystrokes
-        instead of requiring a click.
-        """
-        # Resolve click radius: explicit override > user setting > class default
         if click_radius is not None:
             radius = click_radius
         else:
@@ -245,7 +182,6 @@ class StepWatcher:
         hook.last_click_xy = None
         initial_keystroke_count = hook.keystroke_count
 
-        # Brief settle after cursor animation
         time.sleep(0.1)
         start = time.time()
         tx, ty = target_xy
@@ -255,7 +191,6 @@ class StepWatcher:
         while self._is_running() and (time.time() - start) < timeout:
             elapsed = time.time() - start
 
-            # ── Signal 1: click near target ─────────────────────────
             click = hook.last_click_xy
             if click and click != click_xy:
                 click_xy = click
@@ -268,12 +203,10 @@ class StepWatcher:
                     print(f"[watcher] click ({cx},{cy}) off-target ({tx},{ty}) r={radius} — still waiting", flush=True)
                     hook.last_click_xy = None
 
-            # ── Signal 2: keystroke-based advance for "type X" steps ──
             if is_text_input:
                 current_count = hook.keystroke_count
                 if current_count > initial_keystroke_count:
                     if last_keystroke_time == 0.0:
-                        # First key since step started — log it
                         print(
                             f"[watcher] text input started ({current_count - initial_keystroke_count} keys so far)",
                             flush=True,

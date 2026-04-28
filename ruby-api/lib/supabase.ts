@@ -1,14 +1,3 @@
-/**
- * Supabase client singletons for the Ruby API.
- *
- * - `supabaseAdmin`: uses the SERVICE_ROLE key — bypasses RLS.
- *   Used for server-side auth operations (signin, signup, refresh, profile bumps).
- *   NEVER exposed to the client.
- *
- * - `supabaseAnon`: uses the ANON key — respects RLS.
- *   Used for the OAuth redirect page (client-side JS) and for
- *   user-scoped data queries where we pass the user's JWT.
- */
 
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 

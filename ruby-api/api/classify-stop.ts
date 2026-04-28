@@ -2,23 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { groq } from "../lib/groq";
 import { validateRequest } from "../lib/validate";
 
-/**
- * POST /api/classify-stop
- *
- * Called when Ruby is in an "exclusive" mode (e.g., video learning in progress)
- * and needs to know whether an utterance is a stop/cancel command. Everything
- * non-stop is silently ignored during these modes to protect long-running
- * async work from noise hallucinations and accidental commands.
- *
- * Request body:
- *   {
- *     transcript: string,
- *     context: string,  // e.g. "video_learning", "transcribing"
- *   }
- *
- * Response:
- *   { action: "stop" | "ignore" }
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["transcript", "context"])) return;
 
@@ -91,7 +74,7 @@ EXAMPLES:
           parsed = { action: "stop" };
         }
       } catch {
-        // default to ignore
+
       }
     }
 
@@ -99,7 +82,7 @@ EXAMPLES:
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("classify-stop error:", message);
-    // When unsure, default to IGNORE — never cancel on an LLM failure.
+
     res.status(200).json({ action: "ignore", error: message });
   }
 }

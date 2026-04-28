@@ -1,8 +1,3 @@
-"""Ruby Auth Window — Wispr Flow-inspired split-screen signin/signup.
-
-Left column: brand + email/password form + Google button + toggle link
-Right column: dark hero panel with serif tagline + rotating images (placeholder)
-"""
 
 import threading
 
@@ -20,10 +15,8 @@ from gui.auth.otp_screen import OtpScreen
 from gui.auth.forgot_password import ForgotPasswordScreen
 from settings import settings
 
-
 class _AuthWorker(QThread):
-    """Run auth call off the UI thread."""
-    finished = Signal(bool, str)  # ok, error_msg
+    finished = Signal(bool, str)
 
     def __init__(self, fn, *args):
         super().__init__()
@@ -37,10 +30,8 @@ class _AuthWorker(QThread):
         except Exception as e:
             self.finished.emit(False, str(e))
 
-
 class _SignupWorker(QThread):
-    """Signup has an extra `needs_verification` flag — separate signal."""
-    finished = Signal(bool, str, bool)  # ok, err, needs_verification
+    finished = Signal(bool, str, bool)
 
     def __init__(self, fn, *args):
         super().__init__()
@@ -54,10 +45,7 @@ class _SignupWorker(QThread):
         except Exception as e:
             self.finished.emit(False, str(e), False)
 
-
 class AuthWindow(QMainWindow):
-    """Shown on first launch (no cached session). Emits signed_in(dict)
-    with the user dict when auth succeeds."""
 
     signed_in = Signal(dict)
 
@@ -79,20 +67,17 @@ class AuthWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # ── Left column is a stack: [0] signin/signup form, [1] OTP screen ──
         self._left_stack = QStackedWidget()
         self._left_stack.setStyleSheet(
             f"background: {current_palette(settings.get('theme')).bg};"
         )
 
-        # ── Left column (form) ──
         left = QWidget()
         left.setStyleSheet(f"background: {current_palette(settings.get('theme')).bg};")
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(48, 40, 48, 32)
         left_layout.setSpacing(0)
 
-        # Logo (SVG glyph + "Ruby" wordmark)
         logo_row = QWidget()
         logo_row.setStyleSheet("background: transparent;")
         lr = QHBoxLayout(logo_row)
@@ -113,10 +98,6 @@ class AuthWindow(QMainWindow):
         left_layout.addWidget(logo_row)
         left_layout.addSpacing(24)
 
-        # Headline — serif font has large left side-bearing so we nudge
-        # the label left a few px to visually align its "L" with the email
-        # field's left edge. Vertical padding gives ascenders/descenders
-        # room (Qt ignores CSS line-height).
         self._headline = QLabel("Let's get you started")
         self._headline.setStyleSheet(
             f"font-family: {FONT_SERIF}; font-size: 28px; font-weight: 600; "
@@ -140,25 +121,21 @@ class AuthWindow(QMainWindow):
         left_layout.addWidget(sub)
         left_layout.addSpacing(22)
 
-        # Email field
         self._email = QLineEdit()
         self._email.setPlaceholderText("Email")
         self._email.setMinimumHeight(44)
         left_layout.addWidget(self._email)
         left_layout.addSpacing(10)
 
-        # Password field (with eye toggle)
         self._password = PasswordInput("Password")
         left_layout.addWidget(self._password)
         left_layout.addSpacing(10)
 
-        # Confirm password (hidden in signin mode, with eye toggle)
         self._confirm_pw = PasswordInput("Confirm password")
         self._confirm_pw.hide()
         left_layout.addWidget(self._confirm_pw)
         left_layout.addSpacing(4)
 
-        # Forgot-password link — only shown in signin mode, hidden in signup
         forgot_row = QHBoxLayout()
         forgot_row.addStretch(1)
         self._forgot_link = QPushButton("Forgot password?")
@@ -173,7 +150,6 @@ class AuthWindow(QMainWindow):
         left_layout.addLayout(forgot_row)
         left_layout.addSpacing(4)
 
-        # Error label
         self._error = QLabel("")
         self._error.setStyleSheet("color: #DC2626; font-size: 12px; background: transparent;")
         self._error.setWordWrap(True)
@@ -181,7 +157,6 @@ class AuthWindow(QMainWindow):
         left_layout.addWidget(self._error)
         left_layout.addSpacing(12)
 
-        # Primary button
         self._submit_btn = QPushButton("Sign in")
         self._submit_btn.setProperty("variant", "primary")
         self._submit_btn.setMinimumHeight(46)
@@ -197,7 +172,6 @@ class AuthWindow(QMainWindow):
         left_layout.addWidget(self._submit_btn)
         left_layout.addSpacing(16)
 
-        # Divider
         divider_row = QHBoxLayout()
         line1 = QFrame()
         line1.setFrameShape(QFrame.Shape.HLine)
@@ -214,7 +188,6 @@ class AuthWindow(QMainWindow):
         left_layout.addLayout(divider_row)
         left_layout.addSpacing(16)
 
-        # Google button — four-color G icon + label
         google_btn = QPushButton("  Continue with Google")
         from PySide6.QtCore import QSize
         google_btn.setIcon(get_google_icon(22))
@@ -231,8 +204,6 @@ class AuthWindow(QMainWindow):
         left_layout.addWidget(google_btn)
         left_layout.addSpacing(20)
 
-        # Toggle link — centered under the Google button, zero padding so
-        # it sits tight against the ToS footer below (matches signup layout).
         self._toggle_link = QPushButton("Don't have an account? Create one")
         self._toggle_link.setStyleSheet(
             "QPushButton { background: transparent; border: none; "
@@ -245,7 +216,6 @@ class AuthWindow(QMainWindow):
 
         left_layout.addStretch(1)
 
-        # ToS/Privacy — centered under the toggle link
         tos = QLabel("By signing up, you agree to our Terms of Service and Privacy Policy.")
         tos.setStyleSheet("color: #7A7268; font-size: 11px; background: transparent;")
         tos.setWordWrap(True)
@@ -255,7 +225,6 @@ class AuthWindow(QMainWindow):
         self._left_stack.addWidget(left)
         layout.addWidget(self._left_stack, 6)
 
-        # ── Right column (hero) ──
         right = QFrame()
         right.setStyleSheet(
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
@@ -275,9 +244,6 @@ class AuthWindow(QMainWindow):
 
         right_layout.addSpacing(24)
 
-        # Hero illustration — animated window mockup with Ruby cursor.
-        # Wrapped in a row that left-anchors it to match the headline +
-        # subtitle above, rather than floating center-right.
         hero_row = QHBoxLayout()
         hero_row.setContentsMargins(0, 0, 0, 0)
         hero_img = AnimatedAuthHero()
@@ -291,16 +257,12 @@ class AuthWindow(QMainWindow):
         hero_sub.setWordWrap(True)
         right_layout.addWidget(hero_sub)
 
-        # Carousel dots placeholder
         dots = QLabel("●  ○  ○  ○")
         dots.setStyleSheet("color: #F5F1EA; font-size: 10px; background: transparent; padding-top: 16px;")
         right_layout.addWidget(dots)
 
         layout.addWidget(right, 5)
-        # Right column: give it a sensible minimum so the hero doesn't squish
         right.setMinimumWidth(460)
-
-    # ── Mode toggle ───────────────────────────────────────────────
 
     def _toggle_mode(self):
         self._is_signup = not self._is_signup
@@ -317,8 +279,6 @@ class AuthWindow(QMainWindow):
             self._confirm_pw.hide()
             self._forgot_link.show()
             self._toggle_link.setText("Don't have an account? Create one")
-
-    # ── Submit ────────────────────────────────────────────────────
 
     def _on_submit(self):
         email = self._email.text().strip()
@@ -340,7 +300,7 @@ class AuthWindow(QMainWindow):
         self._submit_btn.setEnabled(False)
         self._submit_btn.setText("Signing in..." if not self._is_signup else "Creating account...")
         self._error.hide()
-        self._pending_email = email  # remembered for the OTP screen
+        self._pending_email = email
 
         if self._is_signup:
             self._worker = _SignupWorker(self._auth.sign_up_email, email, password)
@@ -363,8 +323,6 @@ class AuthWindow(QMainWindow):
         if ok:
             self.signed_in.emit(self._auth.user or {})
             return
-        # If the backend says the account exists but isn't verified yet,
-        # send the user into the OTP screen instead of showing a dead-end error.
         reason = getattr(self._auth, "last_signin_reason", "") or ""
         if reason == "unverified" and getattr(self, "_pending_email", ""):
             self._show_otp_screen(self._pending_email)
@@ -375,7 +333,6 @@ class AuthWindow(QMainWindow):
         self._submit_btn.setEnabled(True)
         self._submit_btn.setText("Create account")
         if ok:
-            # Email confirmation disabled on the Supabase project — already signed in
             self.signed_in.emit(self._auth.user or {})
             return
         if needs_verification:
@@ -384,11 +341,9 @@ class AuthWindow(QMainWindow):
         self._show_error(error or "Sign up failed.")
 
     def _show_otp_screen(self, email: str):
-        """Swap the left column to the OTP entry screen."""
         otp = OtpScreen(self._auth, email)
         otp.verified.connect(self._on_otp_verified)
         otp.back.connect(self._on_otp_back)
-        # If there's an old OTP screen already stacked, remove it first
         while self._left_stack.count() > 1:
             w = self._left_stack.widget(1)
             self._left_stack.removeWidget(w)
@@ -403,7 +358,6 @@ class AuthWindow(QMainWindow):
         self._left_stack.setCurrentIndex(0)
 
     def _show_forgot_password_screen(self):
-        """Swap the left column to the forgot-password flow."""
         scr = ForgotPasswordScreen(self._auth)
         scr.reset_done.connect(self._on_reset_done)
         scr.back.connect(self._on_forgot_back)

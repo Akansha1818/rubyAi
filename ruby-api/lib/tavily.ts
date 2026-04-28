@@ -1,17 +1,3 @@
-// Rotating-key Tavily client.
-//
-// Tavily (https://tavily.com) is a search API designed for LLM agents:
-// returns pre-cleaned web content that's ready to feed into a model. Used
-// by Ruby as a fallback when the planner fails — we search the user's task
-// against app docs and feed the result back into the planner prompt.
-//
-// Supports up to 10 Tavily API keys:
-//   TAVILY_API_KEY     (legacy / fallback)
-//   TAVILY_API_KEY_1, TAVILY_API_KEY_2, ..., TAVILY_API_KEY_10
-//
-// Each free-tier Tavily key gets 1,000 searches/month. Ten keys = 10,000
-// searches/month total. On 429/quota errors, the key cools down for 60s
-// and the next key in rotation is tried.
 
 const MAX_KEYS = 10;
 const COOLDOWN_MS = 60_000;
@@ -120,7 +106,7 @@ export async function tavilySearch(opts: TavilySearchOptions): Promise<TavilyRes
     query: opts.query,
     search_depth: opts.search_depth || "basic",
     max_results: opts.max_results || 3,
-    include_answer: opts.include_answer !== false, // default true
+    include_answer: opts.include_answer !== false,
     include_raw_content: false,
     include_images: false,
     ...(opts.include_domains && opts.include_domains.length > 0

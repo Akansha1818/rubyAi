@@ -1,17 +1,9 @@
-"""Plan cache — stores Tavily-improved plans so repeat tasks are instant.
-
-Key: (app_name, normalized task phrase)
-Value: {steps: list[str], target_elements: list[str], updated_at: float}
-
-Persists to %APPDATA%\\Ruby\\plan_cache.json (cross-platform via sys.platform branch).
-"""
 
 import json
 import os
 import sys
 import threading
 import time
-
 
 def _cache_path() -> str:
     if sys.platform == "win32":
@@ -22,27 +14,21 @@ def _cache_path() -> str:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
     return os.path.join(base, "Ruby", "plan_cache.json")
 
-
 def _normalize_task(task: str) -> str:
-    """Normalize so 'change profile visibility' and 'Change Profile Visibility!'
-    hit the same cache row."""
     import re as _re
     t = (task or "").lower().strip()
     t = _re.sub(r"[^a-z0-9 ]+", "", t)
     t = _re.sub(r"\s+", " ", t).strip()
     return t
 
-
 class PlanCache:
-    """Thread-safe, disk-backed. Entries live for 30 days — after that we
-    refresh because app UIs change."""
 
     MAX_AGE_SEC = 30 * 24 * 3600
 
     def __init__(self):
         self._path = _cache_path()
         self._lock = threading.Lock()
-        self._data: dict = {}  # key -> {steps, target_elements, updated_at}
+        self._data: dict = {}
         self._load()
 
     def _load(self):
@@ -74,7 +60,6 @@ class PlanCache:
             entry = self._data.get(key)
         if not entry:
             return None
-        # TTL check
         if time.time() - float(entry.get("updated_at", 0)) > self.MAX_AGE_SEC:
             return None
         steps = entry.get("steps") or []
@@ -92,6 +77,5 @@ class PlanCache:
                 "updated_at": time.time(),
             }
         threading.Thread(target=self._save, daemon=True).start()
-
 
 plan_cache = PlanCache()

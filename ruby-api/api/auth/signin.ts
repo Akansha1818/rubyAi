@@ -1,22 +1,9 @@
-/**
- * POST /api/auth/signin
- * Body: { email, password }
- * Returns: { access_token, refresh_token, user: { id, email } }
- *
- * On failure, tries to give a specific reason instead of the generic
- * "Invalid login credentials" Supabase returns by default:
- *   - "no_account"       → no user with that email
- *   - "oauth_only"       → user signed up via Google/Apple, has no password
- *   - "wrong_password"   → user exists with a password but it didn't match
- *   - "unverified"       → user exists but email not yet confirmed (OTP flow)
- */
+
 import type { Request, Response } from "express";
 import { supabaseAdmin } from "../../lib/supabase";
 
 async function lookupUserByEmail(email: string) {
-  // admin.listUsers doesn't support filtering by email, so we paginate.
-  // Real projects should add a lightweight RPC or a profiles-table lookup,
-  // but at early scale this is fine.
+
   const { data, error } = await supabaseAdmin.auth.admin.listUsers({
     page: 1,
     perPage: 200,
@@ -50,7 +37,7 @@ export default async function handler(req: Request, res: Response) {
     });
 
     if (!error) {
-      // Success — bump last_active and return the session
+
       if (data.user) {
         await supabaseAdmin
           .from("profiles")
@@ -67,7 +54,6 @@ export default async function handler(req: Request, res: Response) {
       });
     }
 
-    // Failure path — look up the user and diagnose
     const user = await lookupUserByEmail(email);
     if (!user) {
       return res.status(401).json({

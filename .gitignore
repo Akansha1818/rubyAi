@@ -9,29 +9,24 @@ __pycache__/
 *.pyc
 .vercel/
 
-# Ruby local state — never commit
 knowledge_base.json
 cookies.txt
 ruby_run.log
 *.log
 
-# OS cruft
 .DS_Store
 Thumbs.db
 
-# Editor / IDE
 .vscode/
 .idea/
 *.swp
 *.swo
 
-# Temp / build artifacts
 *.spec
 ruby_video_*/
 ruby_audio_*/
 .pytest_cache/
 
-# Python venv
 venv/
 .venv/
 env/

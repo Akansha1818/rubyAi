@@ -1,25 +1,10 @@
-/**
- * GET /api/auth/oauth/callback
- *
- * Supabase redirects here after Google OAuth. The tokens are in the
- * URL hash fragment (#access_token=...&refresh_token=...) which the
- * browser can read but the server can't (hash fragments are client-only).
- *
- * So we serve a tiny HTML page with client-side JS that:
- * 1. Reads the hash fragment
- * 2. Redirects to http://127.0.0.1:<port>/callback?access_token=...&state=...
- *    on the desktop app's local listener
- *
- * The desktop_state and desktop_port params were threaded through the
- * OAuth flow via the redirectTo URL.
- */
+
 import type { Request, Response } from "express";
 
 export default async function handler(req: Request, res: Response) {
   const state = (req.query.desktop_state as string) || "";
   const port = (req.query.desktop_port as string) || "";
 
-  // Serve a self-extracting HTML page
   const html = `<!DOCTYPE html>
 <html>
 <head><title>Ruby — signing in...</title></head>

@@ -1,12 +1,3 @@
-"""Routine cloud sync — pull-on-launch + push-on-write.
-
-Offline-first: all writes go to local knowledge_base.json first,
-then get pushed to Supabase in the background. If the push fails
-(offline, 500, etc.), the write is queued in a local outbox file
-and retried on next launch.
-
-Conflict resolution: last-write-wins on updated_at.
-"""
 
 import json
 import os
@@ -17,7 +8,6 @@ from typing import Optional
 
 import requests
 
-
 def _outbox_path() -> str:
     if sys.platform == "win32":
         base = os.environ.get("APPDATA", os.path.expanduser("~"))
@@ -27,25 +17,16 @@ def _outbox_path() -> str:
         base = os.environ.get("XDG_CONFIG_HOME", os.path.join(os.path.expanduser("~"), ".config"))
     return os.path.join(base, "Ruby", "sync_outbox.json")
 
-
 class RoutineSync:
-    """Handles bidirectional routine sync between local KB and Supabase."""
 
     def __init__(self, auth_client, memory_store):
-        """
-        auth_client: an AuthClient instance (for auth_header + is_signed_in)
-        memory_store: a MemoryStore instance (for local routine CRUD)
-        """
         self._auth = auth_client
         self._memory = memory_store
         self._backend = auth_client._backend
         self._outbox_path = _outbox_path()
         self._lock = threading.Lock()
 
-    # ── Pull on launch ────────────────────────────────────────────
-
     def pull_on_launch(self):
-        """Fetch cloud routines and merge with local. Call once after signin."""
         if not self._auth.is_signed_in:
             return
 
@@ -75,7 +56,6 @@ class RoutineSync:
             local = local_routines.get(name)
 
             if local is None:
-                # Cloud has it, local doesn't → pull
                 self._memory.save_routine(
                     name,
                     cr.get("app_name", ""),
@@ -83,17 +63,13 @@ class RoutineSync:
                 )
                 pulled += 1
             else:
-                # Both have it → compare updated_at (last-write-wins)
                 local_updated = local.get("updated_at", local.get("created_at", ""))
                 if cloud_updated > str(local_updated):
-                    # Cloud is newer → overwrite local
                     self._memory.save_routine(name, cr.get("app_name", ""), cr.get("steps", []))
                     pulled += 1
                 elif str(local_updated) > cloud_updated:
-                    # Local is newer → push
                     push_queue.append(local)
 
-        # Local routines not in cloud → push
         cloud_names = {cr.get("name", "") for cr in cloud_routines}
         for name, local in local_routines.items():
             if name not in cloud_names:
@@ -102,31 +78,22 @@ class RoutineSync:
         if pulled:
             print(f"[sync] pulled {pulled} routines from cloud", flush=True)
 
-        # Push local-newer routines
         for routine in push_queue:
             self._push_routine(routine)
 
-        # Flush any pending outbox items from previous offline sessions
         self._flush_outbox()
 
         print(f"[sync] launch sync complete: {pulled} pulled, {len(push_queue)} pushed", flush=True)
 
-    # ── Push on write ─────────────────────────────────────────────
-
     def push(self, routine: dict):
-        """Push a single routine to cloud. Called on save/rename/replay-count-bump.
-        Fire-and-forget in a background thread."""
         if not self._auth.is_signed_in:
             return
         threading.Thread(target=self._push_routine, args=(routine,), daemon=True).start()
 
     def delete_remote(self, name: str):
-        """Delete a routine from cloud by name."""
         if not self._auth.is_signed_in:
             return
         threading.Thread(target=self._delete_remote, args=(name,), daemon=True).start()
-
-    # ── Internal ──────────────────────────────────────────────────
 
     def _push_routine(self, routine: dict):
         payload = {
@@ -151,7 +118,6 @@ class RoutineSync:
         except requests.RequestException as e:
             print(f"[sync] push failed (offline?): {e}", flush=True)
 
-        # Queue for retry
         self._add_to_outbox({"action": "upsert", "routine": payload})
 
     def _delete_remote(self, name: str):

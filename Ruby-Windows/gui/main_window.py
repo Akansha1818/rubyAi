@@ -1,34 +1,12 @@
-"""Ruby main window — Wispr Flow-inspired control panel.
-
-Layout:
-  ┌────────┬──────────────────────┐
-  │Sidebar │   Main content       │
-  │  Home  │   (QStackedWidget)   │
-  │  Rout. │                      │
-  │  Set.  │                      │
-  │  Help  │                      │
-  │status  │                      │
-  │+Record │                      │
-  └────────┴──────────────────────┘
-"""
 
 import sys
 import threading
 import webbrowser
 
-
 def get_app_module():
-    """Return the running app.py module regardless of whether it was
-    launched as `python app.py` (→ sys.modules['__main__']) or imported
-    elsewhere as `import app`. This avoids the nasty double-import bug
-    where `import app` inside the GUI gets a fresh copy of the module
-    with all globals reset to None."""
     main = sys.modules.get("__main__")
-    # When Ruby launches via `python app.py`, __main__ IS app.py and
-    # has `memory`, `voice_output`, `run_routine`, etc. as attributes.
     if main is not None and hasattr(main, "memory"):
         return main
-    # Fallback — someone imported us from an external launcher
     try:
         import app as _app
         return _app
@@ -53,11 +31,6 @@ from gui.dialogs.browser_ext_dialog import open_store
 from gui.assets import get_app_icon, get_logo_pixmap
 from settings import settings
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Sidebar nav item
-# ─────────────────────────────────────────────────────────────────────
-
 class _NavItem(QPushButton):
     def __init__(self, label: str, icon: str = ""):
         super().__init__(f"  {icon}   {label}" if icon else f"  {label}")
@@ -72,11 +45,6 @@ class _NavItem(QPushButton):
         self.style().unpolish(self)
         self.style().polish(self)
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Home tab
-# ─────────────────────────────────────────────────────────────────────
-
 class _HomeTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -84,17 +52,14 @@ class _HomeTab(QWidget):
         outer.setContentsMargins(40, 32, 40, 32)
         outer.setSpacing(22)
 
-        # ── Greeting headline ──
         hero = QLabel("Hey, get back into the flow")
         hero.setProperty("role", "hero")
         hero.setWordWrap(True)
         outer.addWidget(hero)
 
-        # ── Hero row: dark card on the left, stat card on the right ──
         hero_row = QHBoxLayout()
         hero_row.setSpacing(16)
 
-        # Dark hero card (Wispr-style)
         hero_card = QFrame()
         hero_card.setObjectName("HeroCard")
         hero_card.setMinimumHeight(170)
@@ -122,7 +87,6 @@ class _HomeTab(QWidget):
 
         hero_row.addWidget(hero_card, 3)
 
-        # Stat card on the right
         self._stat_card = QFrame()
         self._stat_card.setObjectName("StatCard")
         self._stat_card.setMinimumWidth(220)
@@ -148,7 +112,6 @@ class _HomeTab(QWidget):
         hero_row.addWidget(self._stat_card, 2)
         outer.addLayout(hero_row)
 
-        # ── Today section ──
         section_label = QLabel("TODAY")
         section_label.setProperty("role", "section")
         outer.addWidget(section_label)
@@ -172,18 +135,15 @@ class _HomeTab(QWidget):
         outer.addWidget(self._today_container)
         outer.addStretch(1)
 
-        # Refresh on routine changes
         get_bus().routines_changed.connect(self._refresh)
         self._refresh()
 
     def _go_routines(self):
-        # Climb to main window + switch tab
         w = self.window()
         if hasattr(w, "_switch_tab"):
             w._switch_tab(1)
 
     def _refresh(self):
-        # Fetch routines
         routines = []
         try:
             app = get_app_module()
@@ -197,7 +157,6 @@ class _HomeTab(QWidget):
         self._routine_count_label.setText(str(count))
         self._plays_count_label.setText(str(plays))
 
-        # Clear today rows (keep the empty label for reuse)
         while self._today_layout.count():
             item = self._today_layout.takeAt(0)
             if item is not None:
@@ -216,7 +175,6 @@ class _HomeTab(QWidget):
             self._today_layout.addWidget(self._today_empty)
             return
 
-        # Show the 5 most recent (by created_at if available)
         sorted_routines = sorted(
             routines,
             key=lambda r: r.get("created_at", 0) or 0,
@@ -251,17 +209,11 @@ class _HomeTab(QWidget):
             row_wrap.setStyleSheet("background: transparent;")
             row_wrap.setLayout(row)
             self._today_layout.addWidget(row_wrap)
-            # Thin divider (not after last)
             if i < len(sorted_routines) - 1:
                 sep = QFrame()
                 sep.setFixedHeight(1)
                 sep.setStyleSheet("background: #EDE8E0;")
                 self._today_layout.addWidget(sep)
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Routines tab (the main card grid)
-# ─────────────────────────────────────────────────────────────────────
 
 class _RoutinesTab(QWidget):
     def __init__(self, parent=None):
@@ -282,7 +234,6 @@ class _RoutinesTab(QWidget):
         header_row.addWidget(self._search)
         outer.addLayout(header_row)
 
-        # Empty-state label
         self._empty = QLabel(
             "No routines yet.\nSay \"Ruby, record my <routine name>\" to teach Ruby one."
         )
@@ -291,8 +242,6 @@ class _RoutinesTab(QWidget):
         self._empty.setStyleSheet("padding: 48px;")
         outer.addWidget(self._empty)
 
-        # One single white card containing all routine rows with thin
-        # internal dividers — matches Wispr Flow Snippets style
         self._list_card = QFrame()
         self._list_card.setStyleSheet(
             "QFrame#RoutineListCard { background: white; "
@@ -313,7 +262,6 @@ class _RoutinesTab(QWidget):
         self._refresh()
 
     def _refresh(self):
-        # Clear current rows
         while self._list_layout.count():
             item = self._list_layout.takeAt(0)
             if item is not None:
@@ -330,7 +278,6 @@ class _RoutinesTab(QWidget):
         except Exception as e:
             print(f"[gui] list_routines_full failed: {e}", flush=True)
 
-        # Filter by search
         q = self._search.text().strip().lower() if hasattr(self, "_search") else ""
         if q:
             routines = [
@@ -347,11 +294,9 @@ class _RoutinesTab(QWidget):
         self._empty.hide()
         self._list_card.show()
 
-        # Rows inside the single card with thin internal dividers
         for i, routine in enumerate(routines):
             row = RoutineRow(routine)
             self._list_layout.addWidget(row)
-            # Thin divider between rows (not after last)
             if i < len(routines) - 1:
                 sep = QFrame()
                 sep.setFixedHeight(1)
@@ -359,11 +304,6 @@ class _RoutinesTab(QWidget):
                 self._list_layout.addWidget(sep)
 
         self._list_layout.addStretch(1)
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Help tab
-# ─────────────────────────────────────────────────────────────────────
 
 class _HelpTab(QScrollArea):
     def __init__(self, parent=None):
@@ -380,7 +320,6 @@ class _HelpTab(QScrollArea):
         heading.setProperty("role", "hero")
         outer.addWidget(heading)
 
-        # Card 1 — Voice commands
         card1 = QFrame()
         card1.setObjectName("HelpCard")
         c1l = QVBoxLayout(card1)
@@ -394,6 +333,16 @@ class _HelpTab(QScrollArea):
             ("Ruby, record my <routine> routine", "Start recording"),
             ("stop recording", "Save the recording"),
             ("Ruby, watch this video and save as <name>", "Learn from a tutorial video"),
+            ("Ruby, what did I select", "Describe what you've selected"),
+            ("Ruby, explain my selection", "Explain selected text or image"),
+            ("Ruby, translate my selection to <lang>", "Translate selection"),
+            ("Ruby, save my selection as <name>", "Save to scratchpad"),
+            ("Ruby, translate <phrase> to <lang>", "Speak-to-translate"),
+            ("Ruby, how do you say <phrase> in <lang>", "Speak-to-translate"),
+            ("Ruby, summarize my clipboard", "Summarize copied text"),
+            ("Ruby, translate my clipboard to <lang>", "Translate copied text"),
+            ("Ruby, explain what I copied", "Plain-English explanation"),
+            ("Ruby, rewrite my clipboard to be <style>", "Rewrite in a new style"),
             ("Ruby, mute", "Pause listening"),
             ("stop", "Cancel anything in progress"),
         ]
@@ -416,7 +365,6 @@ class _HelpTab(QScrollArea):
         c1l.addWidget(tip)
         outer.addWidget(card1)
 
-        # Card 2 — Browser extension
         card2 = QFrame()
         card2.setObjectName("HelpCard")
         c2l = QVBoxLayout(card2)
@@ -434,7 +382,6 @@ class _HelpTab(QScrollArea):
         c2_body.setWordWrap(True)
         c2l.addWidget(c2_body)
 
-        # Install buttons row
         btn_row = QHBoxLayout()
         for kind, label in (("chrome", "Chrome / Edge / Brave / Arc"),
                              ("firefox", "Firefox"),
@@ -449,7 +396,6 @@ class _HelpTab(QScrollArea):
             btn_row.addWidget(btn)
         c2l.addLayout(btn_row)
 
-        # Live status indicator
         self._ext_status = QLabel("○  Checking extension status…")
         self._ext_status.setProperty("role", "muted")
         self._ext_status.setStyleSheet("padding-top: 4px; font-size: 12px;")
@@ -481,13 +427,7 @@ class _HelpTab(QScrollArea):
                 "padding-top: 4px; font-size: 12px; color: #7A7268;"
             )
 
-
-# ─────────────────────────────────────────────────────────────────────
-# Main window
-# ─────────────────────────────────────────────────────────────────────
-
 def _load_inter_font():
-    """Load bundled Inter font so the UI matches Wispr Flow's typography."""
     import os
     from PySide6.QtGui import QFontDatabase
     fonts_dir = os.path.join(os.path.dirname(__file__), "fonts")
@@ -500,7 +440,6 @@ def _load_inter_font():
             if fid < 0:
                 print(f"[gui] failed to load font: {fn}", flush=True)
 
-
 class RubyMainWindow(QMainWindow):
     def __init__(self, auth_client=None, sync_client=None):
         super().__init__()
@@ -512,22 +451,18 @@ class RubyMainWindow(QMainWindow):
         self.resize(1040, 680)
         self.setMinimumSize(860, 580)
 
-        # Load Inter font before applying theme
         _load_inter_font()
 
         self._apply_theme()
 
-        # Apply theme on change
         settings.on_change(self._on_setting_changed)
 
-        # Layout: horizontal split — sidebar + stack
         root = QWidget()
         self.setCentralWidget(root)
         root_layout = QHBoxLayout(root)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # ── Sidebar ──────────────────────────────────────────────────
         sidebar = QWidget()
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(220)
@@ -535,7 +470,6 @@ class RubyMainWindow(QMainWindow):
         side_layout.setContentsMargins(0, 0, 0, 16)
         side_layout.setSpacing(0)
 
-        # Sidebar wordmark: SVG glyph + "Ruby" text in the same row
         logo_row = QWidget()
         logo_row.setObjectName("SidebarLogo")
         lr = QHBoxLayout(logo_row)
@@ -554,7 +488,6 @@ class RubyMainWindow(QMainWindow):
         lr.addStretch(1)
         side_layout.addWidget(logo_row)
 
-        # User avatar chip (shown when signed in)
         if self._auth and self._auth.is_signed_in:
             email = self._auth.email or "User"
             initial = email[0].upper() if email else "?"
@@ -593,14 +526,12 @@ class RubyMainWindow(QMainWindow):
 
         side_layout.addStretch(1)
 
-        # Status row
         self._status_label = QLabel("○  Say \"Ruby\" to start")
         self._status_label.setObjectName("SidebarStatus")
         self._status_label.setWordWrap(True)
         side_layout.addWidget(self._status_label)
         get_bus().status_changed.connect(self._on_status)
 
-        # Start / Stop + Record buttons
         btn_container = QVBoxLayout()
         btn_container.setContentsMargins(16, 8, 16, 0)
         btn_container.setSpacing(8)
@@ -622,15 +553,12 @@ class RubyMainWindow(QMainWindow):
         start_stop_row.addWidget(self._stop_btn)
         btn_container.addLayout(start_stop_row)
 
-        # Mute/unmute row — only visible while a session is active.
-        # Toggles the mic stream on voice_input (stop() / start()) so users
-        # can silence Ruby mid-task without ending the session.
         self._mute_btn = QPushButton("🎙  Mute mic")
         self._mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._mute_btn.setMinimumHeight(42)
         self._mute_btn.setToolTip("Pause the microphone — click again to resume")
         self._mute_btn.clicked.connect(self._toggle_mute)
-        self._mute_btn.hide()  # hidden until session starts
+        self._mute_btn.hide()
         self._mic_muted = False
         btn_container.addWidget(self._mute_btn)
 
@@ -638,8 +566,6 @@ class RubyMainWindow(QMainWindow):
 
         root_layout.addWidget(sidebar)
 
-        # ── Content stack ────────────────────────────────────────────
-        # Indices: 0=Home, 1=Routines, 2=Learn, 3=Help (Settings is a modal)
         self._stack = QStackedWidget()
         self._stack.addWidget(_HomeTab())
         self._stack.addWidget(_RoutinesTab())
@@ -649,15 +575,13 @@ class RubyMainWindow(QMainWindow):
 
         self._switch_tab(0)
 
-        # Hook the rename prompt signal (fired post-recording / post-video)
         get_bus().ask_rename_routine.connect(self._prompt_rename)
 
+        get_bus().clipboard_result.connect(self._show_clipboard_result)
+
     def closeEvent(self, event):
-        """Closing the window quits the app — tray feature was removed."""
         event.accept()
         QApplication.instance().quit()
-
-    # ── Theme ──────────────────────────────────────────────────────
 
     def _apply_theme(self):
         palette = current_palette(settings.get("theme"))
@@ -667,43 +591,28 @@ class RubyMainWindow(QMainWindow):
         if key == "theme":
             self._apply_theme()
 
-    # ── Tabs ───────────────────────────────────────────────────────
-
     def _switch_tab(self, idx: int):
-        """idx maps to stack index: 0=Home, 1=Routines, 2=Learn, 3=Help.
-        Settings (nav_set) is a modal — not a stack page."""
         self._stack.setCurrentIndex(idx)
         navs = [self._nav_home, self._nav_rout, self._nav_learn, None, self._nav_help]
-        # Active mapping: idx 0→home, 1→routines, 2→learn, 3→help (skipping settings at mapping index 3)
         active_map = {0: self._nav_home, 1: self._nav_rout, 2: self._nav_learn, 3: self._nav_help}
         active = active_map.get(idx)
         for nav in (self._nav_home, self._nav_rout, self._nav_learn, self._nav_help):
             nav.set_active(nav is active)
-        # Settings nav stays inactive since it's a modal trigger
         self._nav_set.set_active(False)
-
-    # ── Status ─────────────────────────────────────────────────────
 
     def _on_status(self, text: str):
         self._status_label.setText(text)
-
-    # ── Settings modal ─────────────────────────────────────────────
 
     def _open_settings_modal(self):
         dlg = SettingsModal(self, auth_client=self._auth)
         dlg.exec()
 
-    # ── Start / Stop listening ─────────────────────────────────────
-
     def _start_listening(self):
-        """Flip Ruby into an active session without saying the wake word."""
         app = get_app_module()
         if app is None:
             QMessageBox.warning(self, "Not ready", "Ruby isn't fully initialized yet.")
             return
         threading.Thread(target=app.start_session_from_gui, daemon=True).start()
-        # If the mic was muted from a previous session, bring it back online
-        # so "Mute mic" is the honest label when the button reappears.
         if self._mic_muted:
             try:
                 if app.voice_input is not None and not app.voice_input._running:
@@ -715,7 +624,6 @@ class RubyMainWindow(QMainWindow):
         self._mute_btn.show()
 
     def _stop_listening(self):
-        """Fully shut the session down — restart requires saying Ruby."""
         app = get_app_module()
         if app is None:
             return
@@ -723,7 +631,6 @@ class RubyMainWindow(QMainWindow):
         self._mute_btn.hide()
 
     def _toggle_mute(self):
-        """Flip the mic stream on/off without ending the session."""
         app = get_app_module()
         if app is None or app.voice_input is None:
             return
@@ -746,12 +653,14 @@ class RubyMainWindow(QMainWindow):
             self._mute_btn.setText("🔇  Unmute mic")
             get_bus().status_changed.emit("○ Mic muted — click Unmute to resume")
 
-    # ── Post-save rename prompt ────────────────────────────────────
+    def _show_clipboard_result(self, action_label: str, action_arg: str, result_text: str):
+        try:
+            from gui.clipboard_result_dialog import ClipboardResultDialog
+            ClipboardResultDialog.show_result(action_label, action_arg, result_text)
+        except Exception as e:
+            print(f"[gui] clipboard result popup failed: {e}", flush=True)
 
     def _prompt_rename(self, routine_name: str):
-        """Open the rename dialog. Fired when the user tells Ruby they want
-        to rename — app.py already handled the voice-first keep/rename
-        decision, so we go straight to the name dialog here."""
         dlg = NameDialog(self, title="Rename routine", initial=routine_name)
         self.raise_()
         self.activateWindow()

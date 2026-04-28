@@ -2,28 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { groq } from "../lib/groq";
 import { validateRequest } from "../lib/validate";
 
-/**
- * POST /api/resolve-conflict
- *
- * Used when Ruby has detected a duplicate routine and asked the user to
- * resolve the conflict. The user's response is free-form natural language —
- * we use a fast LLM call to classify intent.
- *
- * Request body:
- *   {
- *     transcript: string,       // what the user said
- *     existing_name: string,    // the name of the existing routine
- *     attempted_name: string,   // what they originally tried to save it as
- *   }
- *
- * Response:
- *   { action: "keep" | "rename" | "cancel" | "unclear", new_name?: string }
- *
- *   - "keep"    → user wants to use the existing routine, drop the new save
- *   - "rename"  → user wants to save under a different name (in new_name)
- *   - "cancel"  → user wants to drop the save entirely
- *   - "unclear" → couldn't tell, caller should re-prompt
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["transcript", "existing_name", "attempted_name"])) return;
 
@@ -94,7 +72,7 @@ CRITICAL RULES for "cancel":
           parsed = { action };
         } else if (action === "rename") {
           let name = String(obj.new_name || "").trim().slice(0, 60);
-          // Strip trailing routine/workflow + leading "my "
+
           name = name.replace(/^my\s+/i, "").replace(/\s+(routine|workflow)$/i, "").trim();
           if (name) {
             parsed = { action: "rename", new_name: name };
@@ -103,7 +81,7 @@ CRITICAL RULES for "cancel":
           }
         }
       } catch {
-        // fall through with unclear
+
       }
     }
 

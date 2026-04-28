@@ -1,8 +1,3 @@
-"""Local HTTP server that receives webpage elements from the browser extension.
-
-Tracks the current browser page's URL + title in addition to element data
-so Ruby can know what *page* the user is on, not just that Brave is focused.
-"""
 
 import threading
 import json
@@ -18,11 +13,7 @@ _browser_page = {
 _lock = threading.Lock()
 PORT = 48833
 
-# If the extension hasn't sent anything in this long, treat the page as stale
-# — the user probably closed the browser or switched away from a tab that had
-# the content script running.
 STALE_AFTER_SEC = 10.0
-
 
 class BridgeHandler(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -72,24 +63,13 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def log_message(self, format, *args):
-        pass  # Suppress logs
-
+        pass
 
 def get_browser_elements() -> list[dict]:
-    """Get cached webpage elements from the browser extension."""
     with _lock:
         return _browser_elements.copy()
 
-
 def get_active_browser_page() -> dict:
-    """Return {url, title} for the currently-scanned browser page, or None
-    if the data is stale / no browser scan has happened recently.
-
-    Honors settings.browser_context_enabled — returns None when the user
-    has disabled browser context in the Settings modal, regardless of
-    what the extension has posted. That way the planner/executor treats
-    the browser like any other app (no page-aware grounding).
-    """
     try:
         from settings import settings as _s
         if not _s.get("browser_context_enabled", True):
@@ -106,18 +86,12 @@ def get_active_browser_page() -> dict:
             "age_sec": age,
         }
 
-
 def is_extension_alive() -> bool:
-    """Return True if the browser extension has POSTed data in the last
-    STALE_AFTER_SEC seconds. Used by the GUI Help tab status indicator
-    and the BrowserExtensionDialog to detect missing installs."""
     with _lock:
         age = time.time() - _browser_page["last_update"]
         return age <= STALE_AFTER_SEC and bool(_browser_page["last_update"])
 
-
 def start_bridge():
-    """Start the bridge server in a background thread."""
     server = HTTPServer(("127.0.0.1", PORT), BridgeHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

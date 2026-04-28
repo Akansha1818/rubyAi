@@ -1,30 +1,16 @@
-// Ruby Browser Extension — Background Service Worker (MV3)
-//
-// Responsibilities:
-//   1. Receive element lists from content scripts (via chrome.runtime.sendMessage)
-//   2. Forward them to the Ruby desktop app over http://127.0.0.1:48833/elements
-//   3. Track connection status (green badge = connected, red = disconnected)
-//   4. Respond to popup UI queries
-//   5. On-demand scanning when Ruby requests a fresh view
-//
-// All localhost traffic happens HERE, not in the content script. This keeps
-// the network story simple and avoids content-script CORS issues.
 
 const RUBY_ENDPOINT = "http://127.0.0.1:48833/elements";
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 
-// In-memory state
-let connectionStatus = "unknown"; // "connected" | "disconnected" | "unknown"
+let connectionStatus = "unknown";
 let lastSendTime = 0;
 let lastElementCount = 0;
 let lastError = null;
 
-// ── Badge helpers ──────────────────────────────────────────────────
-
 function setBadge(status) {
   if (status === "connected") {
     chrome.action.setBadgeText({ text: "ON" }).catch(() => {});
-    chrome.action.setBadgeBackgroundColor({ color: "#F56A3C" }).catch(() => {}); // Ruby orange
+    chrome.action.setBadgeBackgroundColor({ color: "#F56A3C" }).catch(() => {});
     chrome.action.setTitle({ title: "Ruby: connected" }).catch(() => {});
   } else if (status === "disconnected") {
     chrome.action.setBadgeText({ text: "OFF" }).catch(() => {});
@@ -44,15 +30,13 @@ function updateStatus(newStatus, error) {
   lastError = error || null;
 }
 
-// ── Forward elements to Ruby desktop ──────────────────────────────
-
 async function forwardToRuby(payload) {
   try {
     const resp = await fetch(RUBY_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      // Short timeout — don't hang if Ruby isn't running
+
       signal: AbortSignal.timeout ? AbortSignal.timeout(2000) : undefined,
     });
     if (resp.ok) {
@@ -70,10 +54,8 @@ async function forwardToRuby(payload) {
   }
 }
 
-// ── Message handlers ──────────────────────────────────────────────
-
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  // Content script sending a fresh scan
+
   if (msg && msg.type === "RUBY_ELEMENTS") {
     forwardToRuby({
       elements: msg.elements || [],
@@ -84,7 +66,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // Popup asking for current status
   if (msg && msg.type === "RUBY_GET_STATUS") {
     sendResponse({
       status: connectionStatus,
@@ -96,7 +77,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // Popup asking for an immediate scan of the active tab
   if (msg && msg.type === "RUBY_FORCE_SCAN") {
     forceScanActiveTab().then((count) => {
       sendResponse({ ok: true, elementCount: count });
@@ -104,8 +84,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 });
-
-// ── On-demand scanning ────────────────────────────────────────────
 
 async function forceScanActiveTab() {
   try {
@@ -118,10 +96,6 @@ async function forceScanActiveTab() {
   }
 }
 
-// ── Health check ──────────────────────────────────────────────────
-
-// Periodically probe the Ruby desktop app even if no content script
-// is currently sending. This keeps the badge accurate when tabs are idle.
 async function healthCheck() {
   try {
     const resp = await fetch(RUBY_ENDPOINT.replace("/elements", "/elements"), {
@@ -138,7 +112,6 @@ async function healthCheck() {
   }
 }
 
-// MV3 service workers don't persist setInterval reliably — use alarms
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "ruby_health") {
     healthCheck();
@@ -148,14 +121,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 try {
   chrome.alarms.create("ruby_health", {
     delayInMinutes: 0.1,
-    periodInMinutes: 0.5, // every 30s
+    periodInMinutes: 0.5,
   });
 } catch (e) {
-  // `alarms` permission may be missing; fall back to setInterval
+
   setInterval(healthCheck, HEALTH_CHECK_INTERVAL_MS);
 }
-
-// ── Lifecycle ────────────────────────────────────────────────────
 
 chrome.runtime.onInstalled.addListener(() => {
   setBadge("unknown");
@@ -167,11 +138,10 @@ chrome.runtime.onStartup.addListener(() => {
   healthCheck();
 });
 
-// Re-scan when user switches tabs so Ruby always sees the current page
 chrome.tabs.onActivated.addListener(async (info) => {
   try {
     await chrome.tabs.sendMessage(info.tabId, { type: "RUBY_SCAN_NOW" });
   } catch (e) {
-    // Tab may not have content script (chrome://, newtab, etc.)
+
   }
 });

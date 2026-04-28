@@ -1,7 +1,3 @@
-"""Routine row — full-width list item inside the routines card.
-
-Matches Wispr Flow's activity list: one row per routine, clean layout,
-actions appear on hover. NOT a grid of small cards."""
 
 import threading
 
@@ -13,9 +9,7 @@ from PySide6.QtWidgets import (
 
 from gui.signals import get_bus
 
-
 class RoutineRow(QWidget):
-    """Single routine as a full-width row. Replaces the old RoutineCard grid tile."""
 
     def __init__(self, routine: dict, parent=None):
         super().__init__(parent)
@@ -34,7 +28,6 @@ class RoutineRow(QWidget):
         layout.setContentsMargins(28, 14, 28, 14)
         layout.setSpacing(16)
 
-        # Name
         name = self.routine.get("display_name") or self.routine.get("name") or "Untitled"
         name_lbl = QLabel(name)
         name_lbl.setStyleSheet(
@@ -43,7 +36,6 @@ class RoutineRow(QWidget):
         )
         layout.addWidget(name_lbl, 3)
 
-        # App
         app_name = self.routine.get("app_name") or "Desktop"
         app_lbl = QLabel(app_name)
         app_lbl.setStyleSheet(
@@ -52,7 +44,6 @@ class RoutineRow(QWidget):
         )
         layout.addWidget(app_lbl, 2)
 
-        # Plays
         plays = self.routine.get("times_replayed", 0)
         plays_lbl = QLabel(f"{plays} play{'s' if plays != 1 else ''}")
         plays_lbl.setStyleSheet(
@@ -62,7 +53,6 @@ class RoutineRow(QWidget):
         plays_lbl.setMinimumWidth(70)
         layout.addWidget(plays_lbl)
 
-        # Action buttons — inline style so they don't inherit card styles
         btn_style_play = (
             "QPushButton { background: #7C3AED; color: white; border: none; "
             "border-radius: 16px; font-size: 12px; padding: 0; }"
@@ -102,8 +92,6 @@ class RoutineRow(QWidget):
         delete_btn.setStyleSheet(btn_style_danger)
         delete_btn.clicked.connect(self._delete)
         layout.addWidget(delete_btn)
-
-    # ── Handlers ──────────────────────────────────────────────────
 
     def _play(self):
         from gui.main_window import get_app_module
@@ -147,7 +135,6 @@ class RoutineRow(QWidget):
             return
         key = self.routine.get("name") or name
         if app.memory.delete_routine(key):
-            # Also delete from cloud so it doesn't come back on next launch
             sync = getattr(app, "_sync_client", None) or getattr(app, "sync_client", None)
             if sync is not None:
                 try:
@@ -156,6 +143,4 @@ class RoutineRow(QWidget):
                     print(f"[gui] cloud delete failed: {e}", flush=True)
             get_bus().routines_changed.emit()
 
-
-# Keep RoutineCard as an alias so any old imports don't break
 RoutineCard = RoutineRow

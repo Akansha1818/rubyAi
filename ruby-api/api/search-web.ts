@@ -2,26 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { tavilySearch, tavilyHasKeys } from "../lib/tavily";
 import { validateRequest } from "../lib/validate";
 
-/**
- * POST /api/search-web
- *
- * Tavily-backed web search for docs fallback. Called by the desktop client
- * when the planner's first attempt fails — we search the user's task
- * against the app's docs and feed the results back into the planner.
- *
- * Request body:
- *   {
- *     query: string,              // "how to change privacy settings on LinkedIn"
- *     max_results?: number,       // default 3
- *     include_domains?: string[], // optional domain filter (e.g. ["linkedin.com"])
- *   }
- *
- * Response:
- *   { answer: string, sources: [{url, title, content, score}] }
- *
- * On any error (no keys, all keys exhausted, network) returns empty results
- * so the caller can fall back gracefully.
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["query"])) return;
 

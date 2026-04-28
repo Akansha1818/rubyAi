@@ -1,4 +1,3 @@
-"""Voice output — edge-tts with natural female voice (free, realistic)."""
 
 import subprocess
 import threading
@@ -13,18 +12,133 @@ try:
 except ImportError:
     HAS_EDGE = False
 
-
 class VoiceOutputManager:
-    """TTS using edge-tts. Can be killed mid-speech.
-
-    Voice + rate read from `settings` live so the user can change them
-    from the Settings modal without restarting Ruby. `VOICE` is kept as
-    a class-level default for the one code path that reads it before
-    settings is imported (the "[tts] Ready" log line)."""
 
     is_speaking = False
     VOICE = "en-US-AriaNeural"
-    DEFAULT_RATE_PCT = 30  # fallback if settings.tts_rate is missing
+    DEFAULT_RATE_PCT = 30
+
+    _LANGUAGE_VOICES: dict[str, str] = {
+        "english":    "en-US-AriaNeural",
+        "spanish":    "es-ES-ElviraNeural",
+        "french":     "fr-FR-DeniseNeural",
+        "german":     "de-DE-KatjaNeural",
+        "italian":    "it-IT-ElsaNeural",
+        "portuguese": "pt-BR-FranciscaNeural",
+        "russian":    "ru-RU-SvetlanaNeural",
+        "japanese":   "ja-JP-NanamiNeural",
+        "korean":     "ko-KR-SunHiNeural",
+        "chinese":    "zh-CN-XiaoxiaoNeural",
+        "mandarin":   "zh-CN-XiaoxiaoNeural",
+        "cantonese":  "zh-HK-HiuMaanNeural",
+        "hindi":      "hi-IN-SwaraNeural",
+        "arabic":     "ar-SA-ZariyahNeural",
+        "turkish":    "tr-TR-EmelNeural",
+        "dutch":      "nl-NL-ColetteNeural",
+        "polish":     "pl-PL-ZofiaNeural",
+        "swedish":    "sv-SE-SofieNeural",
+        "norwegian":  "nb-NO-PernilleNeural",
+        "danish":     "da-DK-ChristelNeural",
+        "finnish":    "fi-FI-SelmaNeural",
+        "greek":      "el-GR-AthinaNeural",
+        "hebrew":     "he-IL-HilaNeural",
+        "thai":       "th-TH-PremwadeeNeural",
+        "vietnamese": "vi-VN-HoaiMyNeural",
+        "indonesian": "id-ID-GadisNeural",
+        "malay":      "ms-MY-YasminNeural",
+        "filipino":   "fil-PH-BlessicaNeural",
+        "tagalog":    "fil-PH-BlessicaNeural",
+        "bengali":    "bn-IN-TanishaaNeural",
+        "tamil":      "ta-IN-PallaviNeural",
+        "telugu":     "te-IN-ShrutiNeural",
+        "marathi":    "mr-IN-AarohiNeural",
+        "gujarati":   "gu-IN-DhwaniNeural",
+        "urdu":       "ur-PK-UzmaNeural",
+        "ukrainian":  "uk-UA-PolinaNeural",
+        "czech":      "cs-CZ-VlastaNeural",
+        "hungarian":  "hu-HU-NoemiNeural",
+        "romanian":   "ro-RO-AlinaNeural",
+    }
+
+    @classmethod
+    def voice_for_language(cls, language: str) -> str:
+        if not language:
+            return cls._current_voice()
+        key = language.strip().lower()
+        return cls._LANGUAGE_VOICES.get(key, cls._current_voice())
+
+    def speak_in_language(self, text: str, language: str):
+        self._remember_tts(text)
+        voice = self.voice_for_language(language)
+        gen = self._current_generation()
+        threading.Thread(
+            target=self._speak_with_voice, args=(text, voice, gen), daemon=True,
+        ).start()
+
+    def _speak_with_voice(self, text: str, voice: str, gen: int = -1):
+        if gen != -1 and gen != self._current_generation():
+            return
+        with self._lock:
+            if gen != -1 and gen != self._current_generation():
+                return
+            VoiceOutputManager.is_speaking = True
+            try:
+                if HAS_EDGE:
+                    try:
+                        self._speak_edge_with_voice(text, voice)
+                    except Exception as edge_err:
+                        print(
+                            f"[tts] edge-tts ({voice}) failed: {str(edge_err)[:120]} "
+                            "— skipping TTS for this non-English utterance so "
+                            "the SAPI fallback doesn't read it in phoneticized English.",
+                            flush=True,
+                        )
+                else:
+                    pass
+            except Exception as e:
+                print(f"[tts] voice-override error: {e}", flush=True)
+            finally:
+                self._current_process = None
+                time.sleep(0.3)
+                VoiceOutputManager.is_speaking = False
+
+    def _speak_edge_with_voice(self, text: str, voice: str):
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(self._edge_async_with_voice(text, voice))
+        finally:
+            loop.close()
+
+    async def _edge_async_with_voice(self, text: str, voice: str):
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
+            tmppath = f.name
+        try:
+            rate = self._current_rate_str()
+            timeout = 12.0 if not voice.startswith("en-") else 6.0
+            print(f"[tts] synth in {voice} (timeout {timeout}s)", flush=True)
+            communicate = edge_tts.Communicate(text, voice, rate=rate)
+            await asyncio.wait_for(communicate.save(tmppath), timeout=timeout)
+            try:
+                self._current_process = subprocess.Popen(
+                    ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", tmppath],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self._current_process.wait(timeout=15)
+            except FileNotFoundError:
+                self._current_process = subprocess.Popen(
+                    ["powershell", "-Command",
+                     f"Add-Type -AssemblyName PresentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Open([uri]'{tmppath}'); $p.Play(); Start-Sleep -Milliseconds 500; while($p.Position -lt $p.NaturalDuration.TimeSpan) {{ Start-Sleep -Milliseconds 100 }}; $p.Close()"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                self._current_process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                if self._current_process:
+                    self._current_process.kill()
+        finally:
+            try:
+                os.unlink(tmppath)
+            except OSError:
+                pass
 
     @staticmethod
     def _current_voice() -> str:
@@ -39,38 +153,44 @@ class VoiceOutputManager:
 
     @staticmethod
     def _current_rate_str() -> str:
-        """edge-tts rate format: '+30%', '-10%', '+0%'."""
         try:
             from settings import settings as _s
             pct = int(_s.get("tts_rate", VoiceOutputManager.DEFAULT_RATE_PCT))
         except Exception:
             pct = VoiceOutputManager.DEFAULT_RATE_PCT
-        # Clamp to edge-tts valid range
         pct = max(-50, min(100, pct))
         sign = "+" if pct >= 0 else ""
         return f"{sign}{pct}%"
-    # Rolling buffer of recently-spoken phrases so the voice input layer
-    # can filter out its own TTS echoes ("I said X, then heard X — drop it").
     recent_tts: list[tuple[float, str]] = []
-    RECENT_TTS_WINDOW_SEC = 15.0  # remember what we said for this long
+    RECENT_TTS_WINDOW_SEC = 15.0
+
+    _generation = 0
+    _generation_lock = threading.Lock()
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._current_process = None  # Track the playback process so we can kill it
+        self._current_process = None
         print(f"[tts] Ready (edge-tts, voice: {self.VOICE})", flush=True)
+
+    @classmethod
+    def _current_generation(cls) -> int:
+        with cls._generation_lock:
+            return cls._generation
+
+    @classmethod
+    def _bump_generation(cls) -> None:
+        with cls._generation_lock:
+            cls._generation += 1
 
     @classmethod
     def _remember_tts(cls, text: str):
         now = time.time()
-        # Append new + prune old entries
         cls.recent_tts = [
             (t, txt) for (t, txt) in cls.recent_tts
             if now - t < cls.RECENT_TTS_WINDOW_SEC
         ]
         cls.recent_tts.append((now, text.lower()))
 
-    # Common words that don't count as "distinctive" overlap — they appear
-    # in both TTS and user commands regularly.
     _TTS_STOPWORDS = frozenset({
         "the", "a", "an", "is", "are", "was", "were", "to", "for", "of",
         "on", "in", "at", "with", "and", "or", "but", "if", "then", "so",
@@ -83,13 +203,6 @@ class VoiceOutputManager:
 
     @classmethod
     def is_recent_tts_echo(cls, transcribed: str) -> bool:
-        """Check if transcribed text looks like a fragment of recent TTS.
-
-        Requires a HIGH bar — the transcribed text must share at least 3
-        distinctive (non-stopword) words with a recent TTS phrase AND cover
-        75% of the transcribed distinctive words. This prevents false
-        positives on short common commands like 'do my X routine'.
-        """
         if not transcribed:
             return False
         now = time.time()
@@ -98,7 +211,7 @@ class VoiceOutputManager:
         t_words_all = set(_re.findall(r"[a-z']+", t_lower))
         t_distinctive = t_words_all - cls._TTS_STOPWORDS
         if len(t_distinctive) < 2:
-            return False  # too short — can't reliably match
+            return False
 
         for ts, said in cls.recent_tts:
             if now - ts > cls.RECENT_TTS_WINDOW_SEC:
@@ -108,24 +221,23 @@ class VoiceOutputManager:
             if not said_distinctive:
                 continue
             overlap = t_distinctive & said_distinctive
-            # Need at least 3 shared distinctive words, AND 75%+ of the
-            # heard distinctive words must appear in the TTS phrase.
             if len(overlap) >= 3 and len(overlap) / len(t_distinctive) >= 0.75:
                 return True
         return False
 
-    def speak(self, text: str):
-        """Speak in background — never blocks."""
+    def speak(self, text: str, allow_sapi: bool = True):
         self._remember_tts(text)
-        threading.Thread(target=self._speak, args=(text,), daemon=True).start()
+        gen = self._current_generation()
+        threading.Thread(
+            target=self._speak, args=(text, gen, allow_sapi), daemon=True,
+        ).start()
 
-    def speak_and_wait(self, text: str):
-        """Speak and wait until done."""
+    def speak_and_wait(self, text: str, allow_sapi: bool = True):
         self._remember_tts(text)
-        self._speak(text)
+        self._speak(text, self._current_generation(), allow_sapi)
 
     def stop(self):
-        """Kill TTS immediately."""
+        self._bump_generation()
         if self._current_process:
             try:
                 self._current_process.kill()
@@ -134,24 +246,36 @@ class VoiceOutputManager:
             self._current_process = None
         VoiceOutputManager.is_speaking = False
 
-    def _speak(self, text: str):
+    def _speak(self, text: str, gen: int = -1, allow_sapi: bool = True):
+        if gen != -1 and gen != self._current_generation():
+            return
         with self._lock:
+            if gen != -1 and gen != self._current_generation():
+                return
             VoiceOutputManager.is_speaking = True
             try:
                 if HAS_EDGE:
                     try:
                         self._speak_edge(text)
                     except Exception as edge_err:
-                        # edge-tts failed (usually WebSocket timeout to
-                        # Microsoft's speech servers). Fall back to Windows
-                        # SAPI so the user still hears the announcement.
-                        print(f"[tts] edge-tts failed, using SAPI: {str(edge_err)[:120]}", flush=True)
-                        try:
-                            self._speak_sapi(text)
-                        except Exception as sapi_err:
-                            print(f"[tts] SAPI fallback also failed: {sapi_err}", flush=True)
+                        print(
+                            f"[tts] edge-tts failed: {str(edge_err)[:120]}",
+                            flush=True,
+                        )
+                        if allow_sapi:
+                            if gen != -1 and gen != self._current_generation():
+                                return
+                            try:
+                                self._speak_sapi(text)
+                            except Exception as sapi_err:
+                                print(f"[tts] SAPI fallback also failed: {sapi_err}", flush=True)
+                        else:
+                            print("[tts] allow_sapi=False — staying silent", flush=True)
                 else:
-                    self._speak_sapi(text)
+                    if allow_sapi:
+                        self._speak_sapi(text)
+                    else:
+                        print("[tts] edge-tts unavailable + allow_sapi=False — silent", flush=True)
             except Exception as e:
                 print(f"[tts] Error: {e}", flush=True)
             finally:
@@ -171,16 +295,11 @@ class VoiceOutputManager:
             tmppath = f.name
 
         try:
-            # Read voice + rate fresh so settings changes take effect live
             voice = self._current_voice()
             rate = self._current_rate_str()
             communicate = edge_tts.Communicate(text, voice, rate=rate)
-            # Hard 6-second timeout on the WebSocket download — if Microsoft's
-            # speech server is slow/unreachable, bail fast so the caller can
-            # fall back to SAPI instead of hanging for 30+ seconds.
             await asyncio.wait_for(communicate.save(tmppath), timeout=6.0)
 
-            # Play — store process so it can be killed
             try:
                 self._current_process = subprocess.Popen(
                     ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", tmppath],

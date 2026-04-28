@@ -1,8 +1,3 @@
-"""Settings page — embedded in the main window's Settings tab.
-
-Three cards: Voice / Guidance / Appearance. Each control reads from
-settings.py on mount and writes on change. Changes apply live across
-all subsystems via the settings._Settings._fire() callback chain."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -12,9 +7,7 @@ from PySide6.QtWidgets import (
 
 from settings import settings, DEFAULTS
 
-
 class _Card(QFrame):
-    """Visual container matching the 'card' aesthetic of the rest of the app."""
 
     def __init__(self, title: str, parent=None):
         super().__init__(parent)
@@ -36,9 +29,7 @@ class _Card(QFrame):
         row.addWidget(control, 1)
         self._layout.addLayout(row)
 
-
 class _SliderRow(QWidget):
-    """Slider + live-updating value readout."""
     value_changed = Signal(int)
 
     def __init__(self, minimum: int, maximum: int, value: int, suffix: str = ""):
@@ -66,9 +57,7 @@ class _SliderRow(QWidget):
         self._label.setText(f"{v}{self._suffix}")
         self.value_changed.emit(v)
 
-
 class SettingsPage(QScrollArea):
-    """The main Settings tab content — not a dialog, lives inside the window."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -90,7 +79,6 @@ class SettingsPage(QScrollArea):
 
         outer.addSpacing(8)
 
-        # ── Voice card ───────────────────────────────────────────────
         voice = _Card("Voice")
         mic_normal = _SliderRow(200, 1500, settings.get("mic_threshold_normal"))
         mic_normal.value_changed.connect(
@@ -128,13 +116,11 @@ class SettingsPage(QScrollArea):
 
         outer.addWidget(voice)
 
-        # ── Guidance card ─────────────────────────────────────────────
         guide = _Card("Guidance")
         radius = _SliderRow(40, 200, settings.get("click_radius"), suffix=" px")
         radius.value_changed.connect(lambda v: settings.set("click_radius", v))
         guide.add_row("Click radius", radius)
 
-        # text_input_advance is stored as float seconds; use int slider 10..40 / 10
         ta = _SliderRow(10, 40, int(settings.get("text_input_advance_sec") * 10))
         ta.value_changed.connect(
             lambda v: settings.set("text_input_advance_sec", v / 10.0)
@@ -157,7 +143,6 @@ class SettingsPage(QScrollArea):
 
         outer.addWidget(guide)
 
-        # ── Appearance card ──────────────────────────────────────────
         appearance = _Card("Appearance")
         theme_row = QHBoxLayout()
         light = QRadioButton("Light")
@@ -180,7 +165,6 @@ class SettingsPage(QScrollArea):
 
         outer.addWidget(appearance)
 
-        # ── Footer ───────────────────────────────────────────────────
         outer.addSpacing(12)
         footer = QHBoxLayout()
         footer.addStretch(1)
@@ -199,8 +183,6 @@ class SettingsPage(QScrollArea):
     def _reset(self):
         settings.reset_to_defaults()
         settings.save()
-        # Re-render by reconstructing — simplest approach
         parent = self.parentWidget()
         if parent is not None:
-            # Let the main window refresh this tab
             pass

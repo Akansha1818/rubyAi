@@ -1,10 +1,3 @@
-/**
- * Auth middleware for protected routes.
- *
- * Extracts `Authorization: Bearer <token>` from the request,
- * verifies it against Supabase, and attaches `req.user` with
- * {id, email}. Returns 401 if missing or invalid.
- */
 
 import type { Request, Response, NextFunction } from "express";
 import { supabaseAdmin } from "./supabase";
@@ -14,7 +7,6 @@ export interface AuthUser {
   email: string;
 }
 
-// Extend Express Request to carry user info
 declare global {
   namespace Express {
     interface Request {

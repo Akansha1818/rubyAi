@@ -1,12 +1,3 @@
-"""Ruby AuthClient — manages signin, signup, OAuth, and session persistence.
-
-Tokens are stored in the OS credential store:
-  - Windows: Credential Manager (via keyring + pywin32-ctypes)
-  - macOS:   Keychain (via keyring)
-
-The desktop app never touches Supabase directly — all auth goes
-through ruby-api which holds the service-role key.
-"""
 
 import http.server
 import json
@@ -25,18 +16,12 @@ USER_KEY = "user_json"
 LOGIN_TIMESTAMP_KEY = "login_timestamp"
 SESSION_MAX_AGE_DAYS = 30
 
-
 class AuthClient:
     def __init__(self, backend_url: str = "http://localhost:3000"):
         self._backend = backend_url.rstrip("/")
         self._access_token: str | None = None
         self._user: dict | None = None
-        # Populated by sign_in_email on failure: one of "", "no_account",
-        # "oauth_only", "wrong_password", "unverified". The auth window
-        # reads this to decide whether to pivot to the OTP screen.
         self.last_signin_reason: str = ""
-
-    # ── Properties ────────────────────────────────────────────────
 
     @property
     def is_signed_in(self) -> bool:
@@ -55,20 +40,13 @@ class AuthClient:
             return {"Authorization": f"Bearer {self._access_token}"}
         return {}
 
-    # ── Session persistence ───────────────────────────────────────
-
     def load_session(self) -> bool:
-        """Try to restore a session from the OS keychain.
-        Returns True if signed in, False otherwise.
-        Sessions expire after SESSION_MAX_AGE_DAYS (30 days) — after that
-        the user must sign in again even if a refresh token exists."""
         import time as _time
 
         refresh = keyring.get_password(SERVICE_NAME, REFRESH_KEY)
         if not refresh:
             return False
 
-        # Check if the session is older than 30 days
         login_ts = keyring.get_password(SERVICE_NAME, LOGIN_TIMESTAMP_KEY)
         if login_ts:
             try:
@@ -87,7 +65,6 @@ class AuthClient:
                 timeout=10,
             )
         except requests.RequestException:
-            # Offline — use cached user info if available
             cached = keyring.get_password(SERVICE_NAME, USER_KEY)
             if cached:
                 try:
@@ -105,17 +82,11 @@ class AuthClient:
         data = resp.json()
         self._access_token = data.get("access_token", "")
         self._user = data.get("user", {})
-        # Rotate the refresh token
         keyring.set_password(SERVICE_NAME, REFRESH_KEY, data.get("refresh_token", refresh))
         keyring.set_password(SERVICE_NAME, USER_KEY, json.dumps(self._user))
         return True
 
-    # ── Email / password ──────────────────────────────────────────
-
     def sign_in_email(self, email: str, password: str) -> tuple[bool, str]:
-        """Returns (ok, error_message). For the "unverified" reason the
-        caller should route the user into the OTP screen — check
-        `self.last_signin_reason` == "unverified" after a False result."""
         self.last_signin_reason = ""
         try:
             resp = requests.post(
@@ -137,12 +108,6 @@ class AuthClient:
         return self._handle_auth_response(resp.json())
 
     def sign_up_email(self, email: str, password: str) -> tuple[bool, str, bool]:
-        """Returns (ok, error_message, needs_verification).
-
-        When `needs_verification` is True, the account was created but
-        Supabase wants the user to confirm via a 6-digit OTP. The GUI
-        should show the OTP screen; `ok` is False in that case (no
-        session yet), but `error_message` is empty."""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/signup",
@@ -158,15 +123,12 @@ class AuthClient:
         data = resp.json()
         if data.get("needs_verification"):
             return False, "", True
-        # Legacy path — old backend used a `message` field
         if data.get("message"):
             return False, data["message"], False
         ok, err = self._handle_auth_response(data)
         return ok, err, False
 
     def verify_email_otp(self, email: str, token: str) -> tuple[bool, str]:
-        """POST the 6-digit OTP to finish signup. On success the user is
-        signed in and the refresh token is cached in the OS keyring."""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/verify-otp",
@@ -183,9 +145,6 @@ class AuthClient:
         return self._handle_auth_response(resp.json())
 
     def forgot_password(self, email: str) -> tuple[bool, str]:
-        """Ask the backend to email a 6-digit recovery code to `email`.
-        Backend always returns 200 for non-enumeration reasons — so
-        `ok` means "email accepted", not "user exists"."""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/forgot-password",
@@ -202,8 +161,6 @@ class AuthClient:
         return True, ""
 
     def reset_password(self, email: str, token: str, new_password: str) -> tuple[bool, str]:
-        """Verify the recovery code + set the new password in one call.
-        On success the user is signed in and the refresh token is cached."""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/reset-password",
@@ -220,7 +177,6 @@ class AuthClient:
         return self._handle_auth_response(resp.json())
 
     def resend_email_otp(self, email: str) -> tuple[bool, str]:
-        """Re-send the signup OTP. Returns (ok, error_message)."""
         try:
             resp = requests.post(
                 f"{self._backend}/api/auth/resend-otp",
@@ -236,11 +192,7 @@ class AuthClient:
                 return False, "Could not resend"
         return True, ""
 
-    # ── Google OAuth (browser handoff) ────────────────────────────
-
     def sign_in_oauth(self, provider: str = "google") -> tuple[bool, str]:
-        """Opens the system browser for OAuth. Blocks the calling thread
-        until the callback arrives or 120s timeout. Call from a QThread."""
         state = secrets.token_urlsafe(32)
         port = self._free_port()
         tokens: dict = {}
@@ -270,7 +222,7 @@ class AuthClient:
                 done.set()
 
             def log_message(self_, *a, **kw):
-                pass  # silence
+                pass
 
         server = http.server.HTTPServer(("127.0.0.1", port), _Handler)
         threading.Thread(target=server.handle_request, daemon=True).start()
@@ -294,7 +246,6 @@ class AuthClient:
         self._access_token = tokens["access_token"]
         keyring.set_password(SERVICE_NAME, REFRESH_KEY, tokens.get("refresh_token", ""))
 
-        # Fetch user profile
         try:
             resp = requests.get(
                 f"{self._backend}/api/auth/me",
@@ -310,14 +261,10 @@ class AuthClient:
 
         return True, ""
 
-    # ── Sign out ──────────────────────────────────────────────────
-
     def sign_out(self):
         self._clear_keyring()
         self._access_token = None
         self._user = None
-
-    # ── Helpers ───────────────────────────────────────────────────
 
     def _handle_auth_response(self, data: dict) -> tuple[bool, str]:
         import time as _time
@@ -327,7 +274,6 @@ class AuthClient:
             keyring.set_password(SERVICE_NAME, REFRESH_KEY, data["refresh_token"])
         if self._user:
             keyring.set_password(SERVICE_NAME, USER_KEY, json.dumps(self._user))
-        # Stamp the login time — session expires after SESSION_MAX_AGE_DAYS
         keyring.set_password(SERVICE_NAME, LOGIN_TIMESTAMP_KEY, str(_time.time()))
         return True, ""
 

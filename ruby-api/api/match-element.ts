@@ -2,27 +2,6 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { groq } from "../lib/groq";
 import { validateRequest } from "../lib/validate";
 
-/**
- * POST /api/match-element
- *
- * Called by Ruby's strict element matcher (used for video-learned routine
- * replay) when the local fast-path fails to find a confident match. The
- * LLM picks the best candidate by INDEX from a short list — returning an
- * index rather than free-form text prevents hallucination.
- *
- * Request body:
- *   {
- *     target: string,              // what the user/narrator said (e.g. "Options")
- *     candidates: string[],        // list of visible UI element labels (max 30)
- *     app_name: string,            // e.g. "Word" — helps the LLM disambiguate
- *     context?: string,            // optional: step text, current URL, etc.
- *   }
- *
- * Response:
- *   { index: number | -1, reason: string }
- *
- * index = -1 means "none of these are a good match — caller should give up"
- */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!validateRequest(req, res, ["target", "candidates", "app_name"])) return;
 
@@ -37,7 +16,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json({ index: -1, reason: "no candidates provided" });
   }
 
-  // Cap candidates at 30 to keep the prompt small + fast
   const caps = candidates.slice(0, 30).map((c) => String(c).slice(0, 120));
   const numbered = caps.map((c, i) => `${i}: ${c}`).join("\n");
 
@@ -123,7 +101,7 @@ candidates:
           };
         }
       } catch {
-        // fall through
+
       }
     }
 
@@ -131,7 +109,7 @@ candidates:
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Unknown error";
     console.error("match-element error:", message);
-    // Return -1 on error — caller falls back to its own logic
+
     res.status(200).json({ index: -1, reason: message.slice(0, 200), error: message });
   }
 }

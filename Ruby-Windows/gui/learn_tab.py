@@ -1,11 +1,3 @@
-"""Learn tab — paste a video URL to train Ruby from a tutorial.
-
-Two paths to trigger video learning:
-  1. Voice: say "Ruby, watch this video and save as X" with a URL in clipboard
-  2. GUI:   open this tab, paste the URL, type a routine name, click Learn
-
-Both go through the same `video_learner.learn_from_source(...)` pipeline.
-"""
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -15,7 +7,6 @@ from PySide6.QtWidgets import (
 
 from gui.theme import FONT_SERIF
 from gui.signals import get_bus
-
 
 class LearnTab(QScrollArea):
     def __init__(self, parent=None):
@@ -30,7 +21,6 @@ class LearnTab(QScrollArea):
         outer.setContentsMargins(40, 32, 40, 32)
         outer.setSpacing(20)
 
-        # Hero headline
         hero = QLabel("Learn from a tutorial video")
         hero.setStyleSheet(f"font-family: {FONT_SERIF}; font-size: 30px; color: #1C1A17;")
         hero.setWordWrap(True)
@@ -47,7 +37,6 @@ class LearnTab(QScrollArea):
 
         outer.addSpacing(12)
 
-        # Main card
         card = QFrame()
         card.setObjectName("LearnCard")
         card.setStyleSheet(
@@ -58,7 +47,6 @@ class LearnTab(QScrollArea):
         cl.setContentsMargins(28, 24, 28, 24)
         cl.setSpacing(14)
 
-        # Routine name
         name_lbl = QLabel("Routine name")
         name_lbl.setStyleSheet("font-family: 'Inter'; font-size: 13px; font-weight: 500; color: #1C1A17;")
         cl.addWidget(name_lbl)
@@ -69,7 +57,6 @@ class LearnTab(QScrollArea):
 
         cl.addSpacing(6)
 
-        # URL field
         url_lbl = QLabel("Video URL or local path")
         url_lbl.setStyleSheet("font-family: 'Inter'; font-size: 13px; font-weight: 500; color: #1C1A17;")
         cl.addWidget(url_lbl)
@@ -88,14 +75,12 @@ class LearnTab(QScrollArea):
 
         cl.addSpacing(8)
 
-        # Status / error label
         self._status = QLabel("")
         self._status.setStyleSheet("font-family: 'Inter'; font-size: 12px; color: #7A7268;")
         self._status.setWordWrap(True)
         self._status.hide()
         cl.addWidget(self._status)
 
-        # Learn button
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
         self._learn_btn = QPushButton("Start learning")
@@ -115,7 +100,6 @@ class LearnTab(QScrollArea):
 
         outer.addWidget(card)
 
-        # Info card
         tips = QFrame()
         tips.setObjectName("TipsCard")
         tips.setStyleSheet(
@@ -142,8 +126,6 @@ class LearnTab(QScrollArea):
         outer.addStretch(1)
         self.setWidget(container)
 
-    # ── Handlers ──────────────────────────────────────────────────
-
     def _paste_from_clipboard(self):
         from PySide6.QtWidgets import QApplication
         cb = QApplication.clipboard()
@@ -167,7 +149,6 @@ class LearnTab(QScrollArea):
             self._show_status("Ruby isn't fully initialized yet.", error=True)
             return
 
-        # Kick off the learn in a background thread
         import threading
         threading.Thread(
             target=app.start_video_learning_with_url,
@@ -181,14 +162,12 @@ class LearnTab(QScrollArea):
             error=False,
         )
         self._learn_btn.setEnabled(False)
-        # Re-enable after 60s so user can try again if needed
         QTimer.singleShot(60000, lambda: self._learn_btn.setEnabled(True))
 
     def _on_routines_changed(self):
         name = self._learning_name
         if not name:
             return
-        # Confirm the routine actually landed in memory before swapping the message
         try:
             from gui.main_window import get_app_module
             app = get_app_module()
